@@ -75,7 +75,20 @@ footer{padding:26px 0 10px;color:var(--mute);font-size:13px;text-align:center;bo
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.rv{opacity:1;transform:none}}
 @media(min-width:760px){.hero{grid-template-columns:1.1fr .9fr;gap:40px}.gal{grid-template-columns:1fr 1fr}.gal figure.wide{grid-column:1/-1}}
 .txt{display:contents}.pic{order:1}.hero .price,.hero .btn,.hero .trust{order:2;justify-self:start}.pic img{aspect-ratio:1/1}.hero .badge{justify-self:start}.hero{gap:18px}@media(min-width:760px){.txt{display:block}.pic{order:0}.pic img{aspect-ratio:4/5}}
-</style>
+
+.bg{position:fixed;inset:0;z-index:-1;background:#1c1c1c url(../img/hero.jpg) center 35%/cover no-repeat}
+.bg:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(28,28,28,.15) 0%,rgba(28,28,28,.35) 45%,rgba(28,28,28,.8) 100%)}
+body{background:transparent}
+html{background:#1c1c1c}
+header{background:rgba(28,28,28,.55);backdrop-filter:blur(8px);position:sticky;top:0;z-index:20;border-bottom:1px solid rgba(255,255,255,.08)}
+.hero{min-height:calc(100svh - 70px);display:flex;flex-direction:column;justify-content:flex-end;padding:30px 0 40px}
+.hero .txt{display:block!important}
+.hero .pic{display:none!important}
+.hero .badge,.hero .lead{text-shadow:0 1px 12px rgba(0,0,0,.6)}
+.hero h1{text-shadow:0 2px 18px rgba(0,0,0,.65)}
+.hero .price{background:rgba(28,28,28,.72);backdrop-filter:blur(6px)}
+main section{background:rgba(28,28,28,.84);border-radius:22px;padding:26px 18px;margin:0 0 18px}
+#forma{scroll-margin-top:80px}</style>
 <script>
 window.addEventListener('load',function(){
  var id=(window.CFG||{}).PIXEL_ID;if(!id)return;
@@ -85,6 +98,7 @@ window.addEventListener('load',function(){
 </script>
 </head>
 <body>
+<div class="bg" aria-hidden="true"></div>
 <header><div class="wrap"><div class="logo">ANDOZ</div><a class="btn sm" href="#forma">Buyurtma berish</a></div></header>
 <main class="wrap">
 <div class="hero">
