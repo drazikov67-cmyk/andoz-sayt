@@ -107,7 +107,8 @@ def about(o):
 def connect(c, d):
     token = text(d.get('token'), 100) or setting(c, 'tg_token')
     if not re.fullmatch(r'\d+:[\w-]{30,}', token): raise Err(400, 'token')
-    groups = [u[k]['chat'] for u in tg(token, 'getUpdates') for k in ('message', 'my_chat_member')
+    tg(token, 'deleteWebhook')   # a bot still hooked to an old service cannot be asked for its groups
+    groups = [u[k]['chat'] for u in tg(token, 'getUpdates', allowed_updates=['message', 'my_chat_member']) for k in ('message', 'my_chat_member')
               if k in u and u[k]['chat']['type'] in ('group', 'supergroup')]
     put(c, 'tg_token', token)
     c.commit()
