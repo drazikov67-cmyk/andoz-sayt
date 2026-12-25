@@ -292,7 +292,7 @@ def order(d, ip=''):
         if kind == 'shop':
             uid, tail = init_data_user(c, d.get('tg')), re.sub(r'\D', '', phone)[-9:]
             unpaid = [o for o in c.execute("select phone, tg from orders where kind='shop' and status in ('new','partial')").fetchall()
-                      if re.sub(r'\D', '', o['phone'])[-9:] == tail or (uid and o['tg'] == uid)]
+                      if re.sub(r'\D', '', o['phone'] or '')[-9:] == tail or (uid and o['tg'] == uid)]
             if len(unpaid) >= MAX_UNPAID: raise Err(429, 'many')
         lines, total = [], 0
         if kind == 'shop':
