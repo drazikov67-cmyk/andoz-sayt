@@ -108,17 +108,30 @@ def connect(c, d):
     token = text(d.get('token'), 100) or setting(c, 'tg_token')
     if not re.fullmatch(r'\d+:[\w-]{30,}', token): raise Err(400, 'token')
     tg(token, 'deleteWebhook')   # a bot still hooked to an old service cannot be asked for its groups
-    groups = [u[k]['chat'] for u in tg(token, 'getUpdates', allowed_updates=['message', 'my_chat_member']) for k in ('message', 'my_chat_member')
-              if k in u and u[k]['chat']['type'] in ('group', 'supergroup')]
+    me = d.get('mode') == 'me'
+    updates = tg(token, 'getUpdates', offset=-100, allowed_updates=['message', 'my_chat_member'])
     put(c, 'tg_token', token)
+    # The bot is open to customers, so a private chat counts only if it sent the one-time code from the admin's own link.
+    code = setting(c, 'tg_code') or secrets.token_hex(8)
+    put(c, 'tg_code', code)
     c.commit()
-    if groups:
-        chat, title = str(groups[-1]['id']), groups[-1].get('title', '')
+    if me:
+        found = [u['message']['chat'] for u in updates if u.get('message', {}).get('chat', {}).get('type') == 'private'
+                 and u['message'].get('text') == f'/start {code}']
+    else:
+        found = [u[k]['chat'] for u in updates for k in ('message', 'my_chat_member')
+                 if k in u and u[k]['chat']['type'] in ('group', 'supergroup')]
+    if found:
+        chat = str(found[-1]['id'])
+        title = f"shaxsiy: {found[-1].get('first_name', '')}" if me else found[-1].get('title', '')
     else:
         chat, title = setting(c, 'tg_chat'), setting(c, 'tg_title')
+        if me and not title.startswith('shaxsiy'):
+            return {'link': f"https://t.me/{tg(token, 'getMe')['username']}?start={code}"}
         if not chat: raise Err(400, 'nogroup')
-    tg(token, 'sendMessage', chat_id=chat, text="✅ ANDOZ sayti ulandi. Buyurtmalar shu guruhga keladi.")
+    tg(token, 'sendMessage', chat_id=chat, text="✅ ANDOZ sayti ulandi. Buyurtmalar shu yerga keladi.")
     put(c, 'tg_chat', chat); put(c, 'tg_title', title)
+    c.execute("delete from settings where k='tg_code'")
     return {'ok': 1, 'title': title}
 
 def stock_back(c, o):
