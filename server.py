@@ -231,6 +231,17 @@ class H(BaseHTTPRequestHandler):
                     name = f"{d['id']}-{secrets.token_hex(4)}.{ext}"
                     with open(os.path.join(IMG, name), 'wb') as h: h.write(raw)
                     c.execute('update products set img=? where id=?', (name, d['id']))
+                elif p == '/api/admin/password':
+                    FAILS[:] = [t for t in FAILS if t > time.time() - 600]
+                    if len(FAILS) >= 10: raise Err(429, 'wait')
+                    salt, h = setting(c, 'pw').split(':')
+                    if not hmac.compare_digest(h, pwhash(str(d.get('old', '')), salt)):
+                        FAILS.append(time.time()); raise Err(400, 'oldpw')
+                    new = str(d.get('new', ''))
+                    if len(new) < 8: raise Err(400, 'short')
+                    salt = secrets.token_hex(16); put(c, 'pw', salt + ':' + pwhash(new, salt))
+                    keep = SimpleCookie(self.headers.get('Cookie', ''))['s'].value   # sign out every other device
+                    for t in [t for t in SESSIONS if t != keep]: del SESSIONS[t]
                 elif p == '/api/admin/settings':
                     put(c, 'card', text(d.get('card'), 40)); put(c, 'holder', text(d.get('holder'), 80))
                 elif p == '/api/admin/order':
