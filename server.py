@@ -43,6 +43,7 @@ def init():
             c.execute('insert or ignore into products(id,grp,color,name_uz,name_ru,price,free,img,desc_uz,desc_ru) values(?,?,?,?,?,?,?,?,?,?)', r)
         for i in ('set','beans','capsule'):
             c.execute("update products set img=? where id=? and img=''", (f'andoz-{i}.jpg', i))
+        c.execute("update products set img='andoz-capsule-red.jpg' where id='capsule' and img in ('', 'andoz-capsule.jpg')")
         # bring rows created by the first install up to date without touching admin edits
         new = {r[0]: r for r in SEED}
         for col, at, old in (('name_uz', 3, 'Nespresso kapsula (1 dona)'), ('name_ru', 4, 'Капсула Nespresso (1 шт.)')):
