@@ -147,12 +147,158 @@ def init_data_user(c, data):
         return str(int(json.loads(d['user'])['id']))
     except (KeyError, ValueError, TypeError): return None
 
+# ---- Owner's buttons inside the bot ----
+STATUS_UZ = {'new': "🆕 Yangi, to'lov kutilmoqda", 'partial': "⚠️ To'lov chala", 'paid': "💰 To'langan", 'sent': "🚚 Yo'lda",
+             'done': "✅ Yetkazildi", 'cancel': "❌ Bekor qilingan", 'expired': "⌛ Muddati tugagan"}
+BUTTON = {'paid': "💰 To'lov keldi", 'partial': "⚠️ Chala to'lov", 'sent': "🚚 Yo'lga chiqdi", 'done': "✅ Yetkazildi"}
+NEXT = {'new': ('paid', 'partial'), 'partial': ('paid',), 'paid': ('sent',), 'sent': ('done',), 'expired': ('paid',)}
+LIST = '📋 Buyurtmalar'
+OWNER_KEYS = {'keyboard': [[{'text': LIST}]], 'resize_keyboard': True, 'is_persistent': True}
+
+def next_steps(o):
+    if o['kind'] == 'shop': return NEXT.get(o['status'], ())
+    return () if o['status'] in ('done', 'cancel') else ('done',)
+
+def buttons(o):
+    steps = next_steps(o)
+    if o['status'] in ('done', 'cancel'): return {'inline_keyboard': []}
+    rows = [[{'text': BUTTON[x], 'callback_data': f"s:{o['id']}:{x}"} for x in steps]] if steps else []
+    rows.append([{'text': '❌ Bekor qilish', 'callback_data': f"c:{o['id']}"}])
+    return {'inline_keyboard': rows}
+
+def card(o, head=''):
+    kind = 'Buyurtma' if o['kind'] == 'shop' else "B2B so'rov"
+    msg = (head + '\n' if head else '') + f"{kind} #{o['id']} — {STATUS_UZ.get(o['status'], o['status'])}"
+    if o['receipt']: msg += '\n🧾 Chek yuklangan'
+    if o['track']: msg += '\n📍 ' + o['track']
+    return msg + '\n' + about(o)
+
+def send_photo(token, chat, path, caption, markup):
+    mark = secrets.token_hex(16)
+    body = b''.join(f'--{mark}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+                    for k, v in (('chat_id', chat), ('caption', caption[:1024]), ('reply_markup', json.dumps(markup))))
+    with open(path, 'rb') as h:
+        body += f'--{mark}\r\nContent-Disposition: form-data; name="photo"; filename="{os.path.basename(path)}"\r\n\r\n'.encode() + h.read()
+    body += f'\r\n--{mark}--\r\n'.encode()
+    urlopen(Request(f'{TG_API}/bot{token}/sendPhoto', data=body, headers={'Content-Type': 'multipart/form-data; boundary=' + mark}), timeout=30).read()
+
+def notify_order(c, o, head):
+    """A new order or receipt, with buttons. The receipt picture goes along when there is one."""
+    token, chat = setting(c, 'tg_token'), setting(c, 'tg_chat')
+    if not token or not chat: return
+    msg, markup = card(o, head), buttons(o)
+    path = os.path.join(REC, o['receipt']) if o['receipt'] else ''
+    def run():
+        if path:
+            try: return send_photo(token, chat, path, msg, markup)
+            except Exception: print('telegram photo failed', flush=True)
+        try: tg(token, 'sendMessage', chat_id=chat, text=msg[:4000], reply_markup=markup)
+        except Err: print('telegram send failed', flush=True)
+    threading.Thread(target=run, daemon=True).start()
+
+def set_status(c, o, s, track=''):
+    if s not in ('paid', 'partial', 'sent', 'done', 'cancel') or o['status'] == 'cancel': raise Err(400, 'status')
+    if s == 'partial' and o['status'] not in ('new', 'partial', 'expired'): raise Err(400, 'status')
+    if s == 'cancel' and o['status'] not in RELEASED: stock_back(c, o)
+    if s != 'cancel' and o['status'] == 'expired':   # paid late: reserve again
+        for l in json.loads(o['items']):
+            if not c.execute('update products set stock=stock-? where id=? and stock>=?', (l['qty'], l['id'], l['qty'])).rowcount: raise Err(409, 'stock')
+    deadline = int(time.time()) + HOLD_TIME if s == 'partial' else o['deadline']
+    track = track or o['track']
+    if track and not track.startswith('https://'): raise Err(400, 'track')
+    c.execute('update orders set status=?, deadline=?, track=? where id=?', (s, deadline, track, o['id']))
+    c.commit()
+    if s != o['status']: tell(c, c.execute('select * from orders where id=?', (o['id'],)).fetchone(), s)
+
+def by_id(c, oid):
+    return c.execute('select * from orders where id=?', (int(oid),)).fetchone()
+
+def pressed(c, token, q):
+    """A button under an order. Only presses from the owner's own chat count."""
+    m = q.get('message') or {}
+    chat, mid = str((m.get('chat') or {}).get('id', '')), m.get('message_id')
+    def answer(msg='', alert=False):
+        def run():
+            try: tg(token, 'answerCallbackQuery', callback_query_id=q.get('id'), text=msg, show_alert=alert)
+            except Err: pass
+        threading.Thread(target=run, daemon=True).start()
+    if not chat or chat != setting(c, 'tg_chat'): return answer()
+    part = str(q.get('data', '')).split(':')
+    if len(part) < 2 or not part[1].isdigit(): return answer()
+    expire(c)
+    c.commit()
+    o = by_id(c, part[1])
+    if not o: return answer('Buyurtma topilmadi', True)
+    note, alert, markup = '', False, None
+    if part[0] == 'c' and o['status'] not in ('done', 'cancel'):
+        markup = {'inline_keyboard': [[{'text': f"Ha, #{o['id']} bekor qilinsin", 'callback_data': f"x:{o['id']}"}],
+                                      [{'text': "Yo'q, qaytish", 'callback_data': f"k:{o['id']}"}]]}
+    elif part[0] == 's' and len(part) == 3 and part[2] in next_steps(o) or part[0] == 'x' and o['status'] not in ('done', 'cancel'):
+        s = 'cancel' if part[0] == 'x' else part[2]
+        try:
+            set_status(c, o, s)
+            note = STATUS_UZ[s]
+            o = by_id(c, o['id'])
+        except Err: note, alert = "Bajarilmadi: omborda tovar yetmaydi", True
+    elif part[0] == 's': note, alert = f"Holati o'zgargan: {STATUS_UZ.get(o['status'])}", True
+    answer(note, alert)
+    msg, markup = card(o), markup or buttons(o)
+    def run():
+        try:
+            if 'photo' in m: tg(token, 'editMessageCaption', chat_id=chat, message_id=mid, caption=msg[:1024], reply_markup=markup)
+            else: tg(token, 'editMessageText', chat_id=chat, message_id=mid, text=msg[:4000], reply_markup=markup)
+        except Err: pass   # nothing changed, or the message is too old to edit
+    threading.Thread(target=run, daemon=True).start()
+
+def owner_message(c, token, cid, m):
+    """The list of open orders, and a courier link sent as a reply to an order. True if handled."""
+    said = str(m.get('text', '')).strip()
+    reply = m.get('reply_to_message') or {}
+    num = re.search(r'#(\d+)', str(reply.get('text') or reply.get('caption') or ''))
+    link = re.search(r'https://\S+', said)
+    if num and link:
+        o = by_id(c, num[1])
+        if not o or o['status'] in ('done', 'cancel'): return True
+        c.execute('update orders set track=? where id=?', (link[0][:300], o['id']))
+        c.commit()
+        o = by_id(c, o['id'])
+        if o['status'] == 'sent': tell(c, o, 'sent')
+        send_tg(token, cid, f"📍 #{o['id']}: kuryer havolasi saqlandi." + ('' if o['status'] == 'sent' else " \"Yo'lga chiqdi\" bosilganda mijozga boradi."))
+        return True
+    if said != LIST and said.split('@')[0] not in ('/buyurtmalar', '/start'): return False
+    expire(c)
+    c.commit()
+    rows = c.execute("select * from orders where status in ('new','partial','paid','sent') order by id desc limit 15").fetchall()
+    def run():
+        try:
+            tg(token, 'sendMessage', chat_id=cid, text=f'Ochiq buyurtmalar: {len(rows)} ta' if rows else "Ochiq buyurtma yo'q.", reply_markup=OWNER_KEYS)
+            for o in reversed(rows): tg(token, 'sendMessage', chat_id=cid, text=card(o)[:4000], reply_markup=buttons(o))
+        except Err: print('telegram send failed', flush=True)
+    threading.Thread(target=run, daemon=True).start()
+    return True
+
+def hook_up(token, secret):
+    tg(token, 'setWebhook', url=SITE + '/tg', secret_token=secret, allowed_updates=['message', 'my_chat_member', 'callback_query'])
+
+def refresh_bot():
+    """After an update: ask Telegram for button presses too, and give the owner the list button once."""
+    try:
+        with db() as c: token, secret, chat, seen = (setting(c, k) for k in ('tg_token', 'tg_secret', 'tg_chat', 'tg_keys'))
+        if not token or not secret: return
+        hook_up(token, secret)
+        if chat and seen != '1':
+            tg(token, 'sendMessage', chat_id=chat, text="Endi buyurtmalarni shu yerdan boshqarasiz. Pastdagi «📋 Buyurtmalar» tugmasini bosing.", reply_markup=OWNER_KEYS)
+            with db() as c: put(c, 'tg_keys', '1')
+    except Err: print('telegram setup failed', flush=True)
+
 def update(u):
     """One update from our Telegram webhook."""
     with LOCK, db() as c:
         token = setting(c, 'tg_token')
+        if u.get('callback_query'): return pressed(c, token, u['callback_query'])
         member, m = u.get('my_chat_member'), u.get('message') or {}
         chat = (member or m).get('chat') or {}
+        if m and str(chat.get('id')) == setting(c, 'tg_chat') and owner_message(c, token, str(chat['id']), m): return
         if chat.get('type') in ('group', 'supergroup'):
             # only remembered here; the admin has to press the button to use it
             put(c, 'tg_group', str(chat['id'])); put(c, 'tg_group_title', str(chat.get('title', ''))[:80])
@@ -165,7 +311,7 @@ def update(u):
             put(c, 'tg_chat', cid); put(c, 'tg_title', f"shaxsiy: {chat.get('first_name', '')}"[:80])
             c.execute("delete from settings where k='tg_code'")
             c.commit()
-            return send_tg(token, cid, "✅ ANDOZ sayti ulandi. Buyurtmalar shu yerga keladi.")
+            return send_tg(token, cid, "✅ ANDOZ sayti ulandi. Buyurtmalar shu yerga keladi.", reply_markup=OWNER_KEYS)
         linked = re.fullmatch(r'o(\d+)_([\w-]+)', arg)
         if linked:
             try: o = find(c, linked[1], linked[2])
@@ -199,7 +345,7 @@ def connect(c, d):
     secret = setting(c, 'tg_secret') or secrets.token_hex(24)
     put(c, 'tg_token', token); put(c, 'tg_bot', bot); put(c, 'tg_secret', secret)
     c.commit()
-    tg(token, 'setWebhook', url=SITE + '/tg', secret_token=secret, allowed_updates=['message', 'my_chat_member'])
+    hook_up(token, secret)
     tg(token, 'setChatMenuButton', menu_button={'type': 'web_app', 'text': "Do'kon", 'web_app': {'url': SITE}})
     if d.get('mode') == 'me':
         if not setting(c, 'tg_title').startswith('shaxsiy'):
@@ -273,7 +419,7 @@ def receipt(d):
         c.execute("update orders set receipt=?, status='new' where id=?", (name, o['id']))
         c.commit()
         tell(c, o, 'receipt')
-        notify(f"🧾 Buyurtma #{o['id']}: chek yuklandi. Bank ilovasida tekshiring.\n{about(o)}\nhttps://andozcoffee.uz/admin")
+        notify_order(c, by_id(c, o['id']), "🧾 Chek yuklandi. Bank ilovasida tekshiring.")
         return view(c, find(c, o['id'], o['token']))
 
 MAX_UNPAID, MAX_HOUR = 2, 5   # per customer: unpaid orders at once; orders per network address per hour
@@ -316,7 +462,7 @@ def order(d, ip=''):
         c.commit()
         o = find(c, n, token)
         tell(c, o, 'new')
-        notify((f'🛒 Yangi buyurtma #{n}' if kind == 'shop' else f'🤝 B2B so\'rov #{n}') + '\n' + about(o) + '\nhttps://andozcoffee.uz/admin')
+        notify_order(c, o, '🛒 Yangi buyurtma' if kind == 'shop' else "🤝 Yangi B2B so'rov")
         return view(c, o)
 
 class H(BaseHTTPRequestHandler):
@@ -431,19 +577,8 @@ class H(BaseHTTPRequestHandler):
                     put(c, 'card', text(d.get('card'), 40)); put(c, 'holder', text(d.get('holder'), 80))
                 elif p == '/api/admin/order':
                     o = c.execute('select * from orders where id=?', (d['id'],)).fetchone()
-                    s = d.get('status')
-                    if not o or s not in ('paid', 'partial', 'sent', 'done', 'cancel') or o['status'] == 'cancel': raise Err(400, 'status')
-                    if s == 'partial' and o['status'] not in ('new', 'partial', 'expired'): raise Err(400, 'status')
-                    if s == 'cancel' and o['status'] not in RELEASED: stock_back(c, o)
-                    if s != 'cancel' and o['status'] == 'expired':   # paid late: reserve again
-                        for l in json.loads(o['items']):
-                            if not c.execute('update products set stock=stock-? where id=? and stock>=?', (l['qty'], l['id'], l['qty'])).rowcount: raise Err(409, 'stock')
-                    deadline = int(time.time()) + HOLD_TIME if s == 'partial' else o['deadline']
-                    track = text(d.get('track'), 300) or o['track']
-                    if track and not track.startswith('https://'): raise Err(400, 'track')
-                    c.execute('update orders set status=?, deadline=?, track=? where id=?', (s, deadline, track, o['id']))
-                    c.commit()
-                    if s != o['status']: tell(c, c.execute('select * from orders where id=?', (o['id'],)).fetchone(), s)
+                    if not o: raise Err(400, 'status')
+                    set_status(c, o, d.get('status'), text(d.get('track'), 300))
                 else: raise Err(404, 'path')
             self.send(200, {'ok': 1})
         except Err as e: self.send(e.code, e.body)
@@ -451,4 +586,5 @@ class H(BaseHTTPRequestHandler):
 
 init()
 if __name__ == '__main__':
+    threading.Thread(target=refresh_bot, daemon=True).start()
     ThreadingHTTPServer((os.environ.get('HOST', '127.0.0.1'), int(os.environ.get('PORT', 8080))), H).serve_forever()
