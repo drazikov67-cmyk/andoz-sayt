@@ -3,10 +3,14 @@
 import base64, hashlib, hmac, json, os, re, secrets, sqlite3, threading, time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from http.cookies import SimpleCookie
+from urllib.parse import parse_qsl
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DATA = os.environ.get('DATA', os.path.join(ROOT, 'data'))
 IMG = os.path.join(DATA, 'img')
+REC = os.path.join(DATA, 'receipts')
+PAY_TIME, HOLD_TIME = 3600, 86400   # pay within 1 h; a part payment holds the goods 24 h
+RELEASED = ('cancel', 'expired')
 LOCK = threading.Lock()
 SESSIONS, FAILS = {}, []
 
@@ -32,6 +36,7 @@ SEED = [
 
 def init():
     os.makedirs(IMG, exist_ok=True)
+    os.makedirs(REC, exist_ok=True)
     with db() as c:
         c.executescript('''
         create table if not exists products(id text primary key, grp text, color text, name_uz text, name_ru text,
@@ -39,6 +44,9 @@ def init():
         create table if not exists orders(id integer primary key, ts int, kind text, name text, phone text,
           address text, items text, total int, status text default 'new');
         create table if not exists settings(k text primary key, v text);''')
+        have = {r['name'] for r in c.execute('pragma table_info(orders)')}
+        for col, kind in (('token', 'text'), ('deadline', 'int'), ('receipt', 'text')):
+            if col not in have: c.execute(f'alter table orders add column {col} {kind}')
         for r in SEED:
             c.execute('insert or ignore into products(id,grp,color,name_uz,name_ru,price,free,img,desc_uz,desc_ru) values(?,?,?,?,?,?,?,?,?,?)', r)
         for i in ('set','beans','capsule'):
@@ -72,11 +80,53 @@ def money(v):
 class Err(Exception):
     def __init__(self, code, key, **extra): self.code, self.body = code, {'error': key, **extra}
 
+def stock_back(c, o):
+    for l in json.loads(o['items']): c.execute('update products set stock=stock+? where id=?', (l['qty'], l['id']))
+
+def expire(c):
+    """Release goods nobody paid for. An unchecked receipt is never released automatically."""
+    for o in c.execute("select * from orders where deadline < ? and (status='partial' or (status='new' and receipt is null))", (int(time.time()),)).fetchall():
+        stock_back(c, o)
+        c.execute("update orders set status='expired' where id=?", (o['id'],))
+
+def find(c, oid, token):
+    o = c.execute('select * from orders where id=?', (oid,)).fetchone()
+    if not o or not o['token'] or not hmac.compare_digest(o['token'].encode(), str(token or '').encode()): raise Err(404, 'order')
+    return o
+
+def view(c, o):
+    left = max(0, o['deadline'] - int(time.time())) if o['deadline'] else 0
+    return {'id': o['id'], 't': o['token'], 'kind': o['kind'], 'total': o['total'], 'status': o['status'], 'left': left,
+            'receipt': bool(o['receipt']), 'card': setting(c, 'card'), 'holder': setting(c, 'holder')}
+
+def image(data, limit):
+    raw = base64.b64decode(data)
+    ext = 'jpg' if raw[:3] == b'\xff\xd8\xff' else 'png' if raw[:8] == b'\x89PNG\r\n\x1a\n' else None
+    if not ext or len(raw) > limit: raise Err(400, 'photo')
+    return raw, ext
+
+def receipt(d):
+    raw, ext = image(d['data'], 3_000_000)
+    with LOCK, db() as c:
+        expire(c)
+        c.commit()
+        o = find(c, d.get('id'), d.get('t'))
+        if o['kind'] != 'shop' or o['status'] not in ('new', 'partial'): raise Err(409, 'closed')
+        name = f"{o['id']}-{secrets.token_hex(12)}.{ext}"
+        with open(os.path.join(REC, name), 'wb') as h: h.write(raw)
+        if o['receipt']:
+            try: os.remove(os.path.join(REC, o['receipt']))
+            except OSError: pass
+        c.execute("update orders set receipt=?, status='new' where id=?", (name, o['id']))
+        return view(c, find(c, o['id'], o['token']))
+
 def order(d):
     name, phone, addr = text(d.get('name')), text(d.get('phone'), 30), text(d.get('address'), 400)
     kind = 'b2b' if d.get('kind') == 'b2b' else 'shop'
     if not name or len(re.sub(r'\D', '', phone)) < 9 or (kind == 'shop' and not addr): raise Err(400, 'fields')
     with LOCK, db() as c:
+        expire(c)
+        c.commit()
         lines, total = [], 0
         if kind == 'shop':
             items = d.get('items')
@@ -90,9 +140,10 @@ def order(d):
                 c.execute('update products set stock=stock-? where id=?', (q, pid))
                 lines.append({'id': pid, 'name': p['name_uz'] + (f" ({p['color']})" if p['color'] else ''), 'qty': q, 'price': price})
                 total += q * price
-        n = c.execute('insert into orders(ts,kind,name,phone,address,items,total) values(?,?,?,?,?,?,?)',
-            (int(time.time()), kind, name, phone, addr, json.dumps(lines, ensure_ascii=False), total)).lastrowid
-        return {'id': n, 'total': total, 'card': setting(c, 'card'), 'holder': setting(c, 'holder')}
+        now, token = int(time.time()), secrets.token_urlsafe(16)
+        n = c.execute('insert into orders(ts,kind,name,phone,address,items,total,token,deadline) values(?,?,?,?,?,?,?,?,?)',
+            (now, kind, name, phone, addr, json.dumps(lines, ensure_ascii=False), total, token, now + PAY_TIME if kind == 'shop' else None)).lastrowid
+        return view(c, find(c, n, token))
 
 class H(BaseHTTPRequestHandler):
     timeout = 30
@@ -111,9 +162,26 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split('?')[0]
         if path == '/api/products':
-            with db() as c: return self.send(200, [dict(r) for r in c.execute('select * from products')])
+            with LOCK, db() as c:
+                expire(c)
+                return self.send(200, [dict(r) for r in c.execute('select * from products')])
+        if path == '/api/order':
+            q = dict(parse_qsl(self.path.partition('?')[2]))
+            try:
+                with LOCK, db() as c:
+                    expire(c)
+                    c.commit()
+                    return self.send(200, view(c, find(c, q.get('id'), q.get('t'))))
+            except Err as e: return self.send(e.code, e.body)
+        m = re.fullmatch(r'/receipt/([\w-]+\.(?:jpg|png))', path)
+        if m:
+            f = os.path.join(REC, m[1])
+            if not self.admin() or not os.path.isfile(f): return self.send(404, b'404', 'text/plain')
+            with open(f, 'rb') as h: return self.send(200, h.read(), 'image/png' if f.endswith('png') else 'image/jpeg', [('Cache-Control', 'private, no-store')])
         if path == '/api/admin':
-            with db() as c:
+            with LOCK, db() as c:
+                expire(c)
+                c.commit()
                 if not setting(c, 'pw'): return self.send(200, {'setup': True})
                 if not self.admin(): return self.send(401, {'error': 'auth'})
                 return self.send(200, {'products': [dict(r) for r in c.execute('select * from products')],
@@ -124,17 +192,18 @@ class H(BaseHTTPRequestHandler):
         if f and not m: f = os.path.join(ROOT, 'static', f)
         if not f or not os.path.isfile(f): return self.send(404, b'404', 'text/plain')
         ct = {'html': 'text/html; charset=utf-8', 'jpg': 'image/jpeg', 'png': 'image/png', 'webp': 'image/webp'}[f.rsplit('.', 1)[1]]
-        with open(f, 'rb') as h: self.send(200, h.read(), ct)
+        with open(f, 'rb') as h: self.send(200, h.read(), ct, [('Cache-Control', 'public, max-age=604800' if m else 'no-cache')])
 
     def do_POST(self):
         try:
             # JSON only, so other sites cannot post forms with the admin cookie
             if not self.headers.get('Content-Type', '').startswith('application/json'): raise Err(415, 'type')
             n = int(self.headers.get('Content-Length', 0))
-            if not 0 < n <= (6_000_000 if self.admin() else 20_000): raise Err(413, 'size')
+            if not 0 < n <= (6_000_000 if self.admin() else 4_100_000 if self.path == '/api/receipt' else 20_000): raise Err(413, 'size')
             d = json.loads(self.rfile.read(n))
             p = self.path
             if p == '/api/order': return self.send(200, order(d))
+            if p == '/api/receipt': return self.send(200, receipt(d))
             if p == '/api/login':
                 pw = str(d.get('password', ''))
                 with LOCK, db() as c:
@@ -157,9 +226,8 @@ class H(BaseHTTPRequestHandler):
                     c.execute('update products set price=?,sale=?,stock=?,name_uz=?,name_ru=?,desc_uz=?,desc_ru=? where id=?',
                         (price, sale, stock, text(d['name_uz']), text(d['name_ru']), text(d['desc_uz'], 2000), text(d['desc_ru'], 2000), d['id']))
                 elif p == '/api/admin/photo':
-                    raw = base64.b64decode(d['data'])
-                    ext = 'jpg' if raw[:3] == b'\xff\xd8\xff' else 'png' if raw[:8] == b'\x89PNG\r\n\x1a\n' else None
-                    if not ext or not c.execute('select 1 from products where id=?', (d['id'],)).fetchone(): raise Err(400, 'photo')
+                    raw, ext = image(d['data'], 5_000_000)
+                    if not c.execute('select 1 from products where id=?', (d['id'],)).fetchone(): raise Err(400, 'photo')
                     name = f"{d['id']}-{secrets.token_hex(4)}.{ext}"
                     with open(os.path.join(IMG, name), 'wb') as h: h.write(raw)
                     c.execute('update products set img=? where id=?', (name, d['id']))
@@ -168,10 +236,14 @@ class H(BaseHTTPRequestHandler):
                 elif p == '/api/admin/order':
                     o = c.execute('select * from orders where id=?', (d['id'],)).fetchone()
                     s = d.get('status')
-                    if not o or s not in ('paid', 'sent', 'cancel') or o['status'] == 'cancel': raise Err(400, 'status')
-                    if s == 'cancel':
-                        for l in json.loads(o['items']): c.execute('update products set stock=stock+? where id=?', (l['qty'], l['id']))
-                    c.execute('update orders set status=? where id=?', (s, o['id']))
+                    if not o or s not in ('paid', 'partial', 'sent', 'cancel') or o['status'] == 'cancel': raise Err(400, 'status')
+                    if s == 'partial' and o['status'] not in ('new', 'partial', 'expired'): raise Err(400, 'status')
+                    if s == 'cancel' and o['status'] not in RELEASED: stock_back(c, o)
+                    if s != 'cancel' and o['status'] == 'expired':   # paid late: reserve again
+                        for l in json.loads(o['items']):
+                            if not c.execute('update products set stock=stock-? where id=? and stock>=?', (l['qty'], l['id'], l['qty'])).rowcount: raise Err(409, 'stock')
+                    deadline = int(time.time()) + HOLD_TIME if s == 'partial' else o['deadline']
+                    c.execute('update orders set status=?, deadline=? where id=?', (s, deadline, o['id']))
                 else: raise Err(404, 'path')
             self.send(200, {'ok': 1})
         except Err as e: self.send(e.code, e.body)
