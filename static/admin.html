@@ -20,7 +20,7 @@ async function product(e,i){if(await post('/api/admin/product',{...data(e),id:D.
 async function cardSave(e){if(await post('/api/admin/settings',data(e)))alert('Saqlandi')}
 async function tgSave(e){const mode=e.submitter?.value||'me',d={...data(e),mode},r=await fetch('/api/admin/telegram',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)}),j=await r.json().catch(()=>({}));
 if(!r.ok)return alert(ERR[j.error]||'Xatolik');
-if(j.link){$('tglink').innerHTML=`<p><b>1.</b> <a href="${esc(j.link)}" target="_blank">Botni ochish</a> → <b>Start</b> bosing.<br><b>2.</b> Botda ✅ xabar chiqsa, tayyor.</p>`;return}
+if(j.link){$('tglink').innerHTML=`<p><b>1.</b> <a href="${esc(j.link)}" target="_blank">Botni ochish</a> → <b>Start</b> bosing.<br><b>2.</b> Botda ✅ xabar chiqsa, tayyor.</p><p>Chiqmasa: quyidagi yozuvni nusxalab, botga xabar qilib yuboring.</p><p><code style="user-select:all">/start ${esc(j.link.split('=')[1])}</code></p><button type="button" onclick="navigator.clipboard.writeText('/start ${esc(j.link.split('=')[1])}').then(()=>this.textContent='Nusxalandi ✓')">Nusxalash</button>`;return}
 alert('Ulandi! Telegramni tekshiring');show()}
 async function passSave(e){const f=e.target,d=data(e);if(d.new!==d.again)return alert('Yangi parollar bir xil emas');if(await post('/api/admin/password',{old:d.old,new:d.new})){f.reset();alert("Parol o'zgardi")}}
 async function status(id,s){if(s==='cancel'&&!confirm('Bekor qilinsinmi?'))return;let track='';if(s==='sent'){track=prompt("Kuryer kuzatuv havolasi (bo'lmasa bo'sh qoldiring)",'');if(track===null)return}if(await post('/api/admin/order',{id,status:s,track:track.trim()}))show()}
