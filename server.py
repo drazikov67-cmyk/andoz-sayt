@@ -46,7 +46,7 @@ def init():
           address text, items text, total int, status text default 'new');
         create table if not exists settings(k text primary key, v text);''')
         have = {r['name'] for r in c.execute('pragma table_info(orders)')}
-        for col, kind in (('token', 'text'), ('deadline', 'int'), ('receipt', 'text'), ('tg', 'text'), ('lang', 'text'), ('track', 'text')):
+        for col, kind in (('token', 'text'), ('deadline', 'int'), ('receipt', 'text'), ('tg', 'text'), ('lang', 'text'), ('track', 'text'), ('loc', 'text')):
             if col not in have: c.execute(f'alter table orders add column {col} {kind}')
         for r in SEED:
             c.execute('insert or ignore into products(id,grp,color,name_uz,name_ru,price,free,img,desc_uz,desc_ru) values(?,?,?,?,?,?,?,?,?,?)', r)
@@ -112,6 +112,9 @@ CUSTOMER = {
         'cancel': "Buyurtma #{id} bekor qilindi. Savol bo'lsa: +998881238888",
         'expired': "Buyurtma #{id}: to'lov muddati tugadi, bron bekor qilindi. Pul o'tkazgan bo'lsangiz: +998881238888",
         'open': "Buyurtmani ko'rish", 'track': "Kuryerni kuzatish: ", 'shop': "Do'kon",
+        'check': "Ish vaqtida (10:00–18:00) tekshirib tasdiqlaymiz.",
+        'when_early': "Bugun soat 10:00 dan keyin jo'natamiz.", 'when_today': "Bugun jo'natamiz.", 'when_tomorrow': "Ertaga soat 10:00 dan keyin jo'natamiz.",
+        'ask_loc': "📍 Yetkazib berish uchun lokatsiyangizni yuboring (pastdagi tugma).", 'send_loc': "📍 Lokatsiyani yuborish", 'got_loc': "✅ Lokatsiya qabul qilindi. Rahmat!",
         'hello': "Assalomu alaykum! ANDOZ botiga xush kelibsiz. Do'konni quyidagi tugma bilan oching."},
  'ru': {'new': "✅ Заказ #{id} принят. Итого: {sum} сум.\nОплатите и загрузите чек в течение 1 часа.",
         'receipt': "🧾 Заказ #{id}: чек получен, проверяем оплату.",
@@ -121,7 +124,35 @@ CUSTOMER = {
         'cancel': "Заказ #{id} отменён. Вопросы: +998881238888",
         'expired': "Заказ #{id}: срок оплаты истёк, бронь снята. Если вы перевели деньги: +998881238888",
         'open': "Открыть заказ", 'track': "Отслеживать курьера: ", 'shop': "Магазин",
+        'check': "Проверим и подтвердим в рабочее время (10:00–18:00).",
+        'when_early': "Отправим сегодня после 10:00.", 'when_today': "Отправим сегодня.", 'when_tomorrow': "Отправим завтра после 10:00.",
+        'ask_loc': "📍 Отправьте локацию для доставки (кнопка ниже).", 'send_loc': "📍 Отправить локацию", 'got_loc': "✅ Локация получена. Спасибо!",
         'hello': "Здравствуйте! Добро пожаловать в бот ANDOZ. Откройте магазин кнопкой ниже."}}
+
+def dispatch(now=None):
+    """When a confirmed order leaves, by Tashkent time (UTC+5, no summer time)."""
+    h = time.gmtime((now or time.time()) + 5 * 3600).tm_hour
+    return 'early' if h < 10 else 'today' if h < 18 else 'tomorrow'
+
+def map_link(loc):
+    lat, lon = loc.split(',')
+    return f'https://yandex.uz/maps/?pt={lon},{lat}&z=17&l=map'
+
+def save_location(c, o, lat, lon):
+    lat, lon = float(lat), float(lon)
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180): raise Err(400, 'location')
+    loc = f'{lat:.6f},{lon:.6f}'
+    if loc == o['loc']: return
+    c.execute('update orders set loc=? where id=?', (loc, o['id']))
+    c.commit()
+    notify(f"📍 Buyurtma #{o['id']} lokatsiyasi: {o['name']}, {o['phone']}\n{map_link(loc)}")
+
+def location(d):
+    with LOCK, db() as c:
+        o = find(c, d.get('id'), d.get('t'))
+        if o['kind'] != 'shop' or o['status'] not in ('new', 'partial', 'paid'): raise Err(409, 'closed')
+        save_location(c, o, d['lat'], d['lon'])
+        return view(c, find(c, o['id'], o['token']))
 
 def web_button(text_, url):
     return {'inline_keyboard': [[{'text': text_, 'web_app': {'url': url}}]]}
@@ -132,8 +163,16 @@ def tell(c, o, event):
     if not token or not o['tg'] or o['kind'] != 'shop': return
     t = CUSTOMER['ru' if o['lang'] == 'ru' else 'uz']
     msg = t[event].format(id=o['id'], sum=f"{o['total']:,}".replace(',', ' '))
+    if event in ('paid', 'receipt'): msg += '\n' + t['when_' + dispatch()] if event == 'paid' else '\n' + t['check']
     if event == 'sent' and o['track']: msg += '\n' + t['track'] + o['track']
-    send_tg(token, o['tg'], msg, reply_markup=web_button(t['open'], f"{SITE}/#o-{o['id']}-{o['token']}"))
+    markup = web_button(t['open'], f"{SITE}/#o-{o['id']}-{o['token']}")
+    ask = event in ('receipt', 'paid') and not o['loc']
+    def run():   # one after the other, so the location request stays the last message
+        try:
+            tg(token, 'sendMessage', chat_id=o['tg'], text=msg, reply_markup=markup)
+            if ask: tg(token, 'sendMessage', chat_id=o['tg'], text=t['ask_loc'], reply_markup={'keyboard': [[{'text': t['send_loc'], 'request_location': True}]], 'resize_keyboard': True, 'one_time_keyboard': True})
+        except Err: print('telegram send failed', flush=True)
+    threading.Thread(target=run, daemon=True).start()
 
 def init_data_user(c, data):
     """Telegram id from the Mini App launch data, only if Telegram's signature over it is valid."""
@@ -303,6 +342,13 @@ def update(u):
             # only remembered here; the admin has to press the button to use it
             put(c, 'tg_group', str(chat['id'])); put(c, 'tg_group_title', str(chat.get('title', ''))[:80])
             return
+        if chat.get('type') == 'private' and m.get('location'):
+            cid = str(chat['id'])
+            o = c.execute("select * from orders where kind='shop' and tg=? and status in ('new','partial','paid','sent') order by id desc", (cid,)).fetchone()
+            if not o: return
+            save_location(c, o, m['location'].get('latitude'), m['location'].get('longitude'))
+            t = CUSTOMER['ru' if o['lang'] == 'ru' else 'uz']
+            return send_tg(token, cid, t['got_loc'], reply_markup=OWNER_KEYS if cid == setting(c, 'tg_chat') else {'remove_keyboard': True})
         words = str(m.get('text', '')).split()
         if chat.get('type') != 'private' or not words or words[0] != '/start': return
         arg, cid = words[1] if len(words) > 1 else '', str(chat['id'])
@@ -333,7 +379,8 @@ def update(u):
 
 def about(o):
     lines = ''.join(f"\n• {l['name']} × {l['qty']}" for l in json.loads(o['items']))
-    return f"{o['name']}, {o['phone']}\n{o['address']}{lines}" + (f"\nJami: {o['total']:,} so'm".replace(',', ' ') if o['kind'] == 'shop' else '')
+    where = o['address'] + (f"\n📍 {map_link(o['loc'])}" if o['loc'] else '')
+    return f"{o['name']}, {o['phone']}\n{where}{lines}" + (f"\nJami: {o['total']:,} so'm".replace(',', ' ') if o['kind'] == 'shop' else '')
 
 def connect(c, d):
     pasted = text(d.get('token'), 2000)
@@ -376,7 +423,7 @@ def find(c, oid, token):
 def view(c, o):
     left = max(0, o['deadline'] - int(time.time())) if o['deadline'] else 0
     return {'id': o['id'], 't': o['token'], 'kind': o['kind'], 'total': o['total'], 'status': o['status'], 'left': left,
-            'receipt': bool(o['receipt']), 'track': o['track'], 'linked': bool(o['tg']), 'bot': setting(c, 'tg_bot'),
+            'receipt': bool(o['receipt']), 'loc': bool(o['loc']), 'track': o['track'], 'linked': bool(o['tg']), 'bot': setting(c, 'tg_bot'),
             'card': setting(c, 'card'), 'holder': setting(c, 'holder')}
 
 def my_orders(d):
@@ -532,6 +579,7 @@ class H(BaseHTTPRequestHandler):
             p = self.path
             if p == '/api/order': return self.send(200, order(d, self.headers.get('X-Forwarded-For', self.client_address[0]).split(',')[-1].strip()))
             if p == '/api/myorders': return self.send(200, my_orders(d))
+            if p == '/api/location': return self.send(200, location(d))
             if p == '/api/receipt': return self.send(200, receipt(d))
             if p == '/api/login':
                 pw = str(d.get('password', ''))
