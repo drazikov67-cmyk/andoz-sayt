@@ -52,7 +52,13 @@ const o=location.hash.match(/^#o-(\d+)-([\w-]+)/);if(o){try{const r={id:+o[1],t:
 const PIXEL='812802591765132';
 !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');
 fbq.disablePushState=true;fbq('set','autoConfig',false,PIXEL);fbq('init',PIXEL);fbq('track','PageView');
-const track=(ev,d)=>{try{fbq('track',ev,d||{})}catch(e){}};
+// Yandex Metrika: visits and order steps only. No session recording, no form data.
+const METRIKA=115724913;
+window.ym=window.ym||function(){(ym.a=ym.a||[]).push(arguments)};ym.l=Date.now();
+{const t=document.createElement('script');t.async=true;t.src='https://mc.yandex.ru/metrika/tag.js';document.head.appendChild(t)}
+ym(METRIKA,'init',{clickmap:false,trackLinks:true,accurateTrackBounce:true,webvisor:false,trackHash:true});
+const goal=g=>{try{ym(METRIKA,'reachGoal',g)}catch(e){}};
+const track=(ev,d)=>{goal(ev);try{fbq('track',ev,d||{})}catch(e){}};
 let L=load('lang','uz'),cart=load('cart',{}),P=[],color='black',done=null,mine=load('order',null),until=0;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`),by=id=>P.find(p=>p.id===id),price=p=>p.sale||p.price;
 const fmt=n=>n.toLocaleString('ru-RU')+' '+T[L].cur,nm=p=>esc(p['name_'+L])+(p.color?' · '+T[L][p.color]:'');
@@ -79,7 +85,7 @@ function copyCard(b){const v=done.card.replace(/\s/g,''),ok=()=>b.textContent=T[
 function upload(el){const file=el.files[0];if(!file)return;const lab=$('uplab'),msg=$('e'),img=new Image(),url=URL.createObjectURL(file);lab.textContent=T[L].upping;msg.textContent='';
  const fail=()=>{lab.textContent=T[L].up;msg.textContent=T[L].upbad;el.value=''};img.onerror=fail;
  img.onload=async()=>{const k=Math.min(1,1600/Math.max(img.width,img.height)),c=document.createElement('canvas');c.width=img.width*k;c.height=img.height*k;const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(url);
-  try{const r=await fetch('/api/receipt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:done.id,t:done.t,data:c.toDataURL('image/jpeg',.82).split(',')[1]})});if(r.status===409)return loadOrder();if(!r.ok)return fail();done=await r.json();try{fbq('trackCustom','Receipt')}catch(e){}render()}catch(e){fail()}};img.src=url}
+  try{const r=await fetch('/api/receipt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:done.id,t:done.t,data:c.toDataURL('image/jpeg',.82).split(',')[1]})});if(r.status===409)return loadOrder();if(!r.ok)return fail();done=await r.json();goal('Receipt');try{fbq('trackCustom','Receipt')}catch(e){}render()}catch(e){fail()}};img.src=url}
 function orderPage(){const t=T[L],d=done,open=d.status==='new'||d.status==='partial',head=`<h1>${t.ok}</h1><div>${t.num}: ${d.id}<br>${t.total}: <b>${fmt(d.total)}</b></div>`;
  const follow=d.bot&&!d.linked&&!['done','cancel','expired'].includes(d.status)?`<a class="pay" style="background:#229ed9;color:#fff;border:0" href="https://t.me/${esc(d.bot)}?start=o${d.id}_${esc(d.t)}" target="_blank" rel="noopener">✈️ ${t.follow}</a>`:'';
  const courier=d.status==='sent'&&/^https:\/\//.test(d.track||'')?`<a class="pay" href="${esc(d.track)}" target="_blank" rel="noopener">📍 ${t.courier}</a>`:'';
