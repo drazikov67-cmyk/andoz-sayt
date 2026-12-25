@@ -46,7 +46,7 @@ def init():
           address text, items text, total int, status text default 'new');
         create table if not exists settings(k text primary key, v text);''')
         have = {r['name'] for r in c.execute('pragma table_info(orders)')}
-        for col, kind in (('token', 'text'), ('deadline', 'int'), ('receipt', 'text')):
+        for col, kind in (('token', 'text'), ('deadline', 'int'), ('receipt', 'text'), ('tg', 'text'), ('lang', 'text'), ('track', 'text')):
             if col not in have: c.execute(f'alter table orders add column {col} {kind}')
         for r in SEED:
             c.execute('insert or ignore into products(id,grp,color,name_uz,name_ru,price,free,img,desc_uz,desc_ru) values(?,?,?,?,?,?,?,?,?,?)', r)
@@ -82,6 +82,7 @@ class Err(Exception):
     def __init__(self, code, key, **extra): self.code, self.body = code, {'error': key, **extra}
 
 TG_API = os.environ.get('TG_API', 'https://api.telegram.org')
+SITE = os.environ.get('SITE', 'https://andozcoffee.uz')
 
 def tg(token, method, **data):
     """One Telegram call. Errors never carry the token."""
@@ -91,12 +92,96 @@ def tg(token, method, **data):
     except Exception:
         raise Err(400, 'telegram') from None
 
-def notify(msg):
+def send_tg(token, chat, msg, **extra):
     """Best effort and in the background: a Telegram problem must never break an order."""
-    with db() as c: token, chat = setting(c, 'tg_token'), setting(c, 'tg_chat')
-    if not token or not chat: return
     def run():
-        try: tg(token, 'sendMessage', chat_id=chat, text=msg[:4000])
+        try: tg(token, 'sendMessage', chat_id=chat, text=msg[:4000], **extra)
+        except Err: print('telegram send failed', flush=True)
+    threading.Thread(target=run, daemon=True).start()
+
+def notify(msg):
+    with db() as c: token, chat = setting(c, 'tg_token'), setting(c, 'tg_chat')
+    if token and chat: send_tg(token, chat, msg)
+
+CUSTOMER = {
+ 'uz': {'new': "✅ Buyurtma #{id} qabul qilindi. Jami: {sum} so'm.\n1 soat ichida to'lab, chekni yuklang.",
+        'receipt': "🧾 Buyurtma #{id}: chek qabul qilindi, to'lov tekshirilmoqda.",
+        'paid': "💰 Buyurtma #{id}: to'lov tasdiqlandi. Tez orada yo'lga chiqadi.",
+        'partial': "⚠️ Buyurtma #{id}: to'lov chala. 24 soat ichida qolganini o'tkazib, chekni yuklang.",
+        'sent': "🚚 Buyurtma #{id} yo'lga chiqdi.", 'done': "🎉 Buyurtma #{id} yetkazildi. Rahmat!",
+        'cancel': "Buyurtma #{id} bekor qilindi. Savol bo'lsa: +998881238888",
+        'expired': "Buyurtma #{id}: to'lov muddati tugadi, bron bekor qilindi. Pul o'tkazgan bo'lsangiz: +998881238888",
+        'open': "Buyurtmani ko'rish", 'track': "Kuryerni kuzatish: ", 'shop': "Do'kon",
+        'hello': "Assalomu alaykum! ANDOZ botiga xush kelibsiz. Do'konni quyidagi tugma bilan oching."},
+ 'ru': {'new': "✅ Заказ #{id} принят. Итого: {sum} сум.\nОплатите и загрузите чек в течение 1 часа.",
+        'receipt': "🧾 Заказ #{id}: чек получен, проверяем оплату.",
+        'paid': "💰 Заказ #{id}: оплата подтверждена. Скоро отправим.",
+        'partial': "⚠️ Заказ #{id}: оплата неполная. Переведите остаток и загрузите чек в течение 24 часов.",
+        'sent': "🚚 Заказ #{id} отправлен.", 'done': "🎉 Заказ #{id} доставлен. Спасибо!",
+        'cancel': "Заказ #{id} отменён. Вопросы: +998881238888",
+        'expired': "Заказ #{id}: срок оплаты истёк, бронь снята. Если вы перевели деньги: +998881238888",
+        'open': "Открыть заказ", 'track': "Отслеживать курьера: ", 'shop': "Магазин",
+        'hello': "Здравствуйте! Добро пожаловать в бот ANDOZ. Откройте магазин кнопкой ниже."}}
+
+def web_button(text_, url):
+    return {'inline_keyboard': [[{'text': text_, 'web_app': {'url': url}}]]}
+
+def tell(c, o, event):
+    """Status message to the customer, if their Telegram is linked to this order."""
+    token = setting(c, 'tg_token')
+    if not token or not o['tg'] or o['kind'] != 'shop': return
+    t = CUSTOMER['ru' if o['lang'] == 'ru' else 'uz']
+    msg = t[event].format(id=o['id'], sum=f"{o['total']:,}".replace(',', ' '))
+    if event == 'sent' and o['track']: msg += '\n' + t['track'] + o['track']
+    send_tg(token, o['tg'], msg, reply_markup=web_button(t['open'], f"{SITE}/#o-{o['id']}-{o['token']}"))
+
+def init_data_user(c, data):
+    """Telegram id from the Mini App launch data, only if Telegram's signature over it is valid."""
+    token = setting(c, 'tg_token')
+    try:
+        d = dict(parse_qsl(str(data), keep_blank_values=True))
+        sig = d.pop('hash')
+        key = hmac.new(b'WebAppData', token.encode(), hashlib.sha256).digest()
+        good = hmac.new(key, '\n'.join(f'{k}={v}' for k, v in sorted(d.items())).encode(), hashlib.sha256).hexdigest()
+        if not token or not hmac.compare_digest(good, sig) or time.time() - int(d['auth_date']) > 7 * 86400: return None
+        return str(int(json.loads(d['user'])['id']))
+    except (KeyError, ValueError, TypeError): return None
+
+def update(u):
+    """One update from our Telegram webhook."""
+    with LOCK, db() as c:
+        token = setting(c, 'tg_token')
+        member, m = u.get('my_chat_member'), u.get('message') or {}
+        chat = (member or m).get('chat') or {}
+        if chat.get('type') in ('group', 'supergroup'):
+            # only remembered here; the admin has to press the button to use it
+            put(c, 'tg_group', str(chat['id'])); put(c, 'tg_group_title', str(chat.get('title', ''))[:80])
+            return
+        words = str(m.get('text', '')).split()
+        if chat.get('type') != 'private' or not words or words[0] != '/start': return
+        arg, cid = words[1] if len(words) > 1 else '', str(chat['id'])
+        code = setting(c, 'tg_code')
+        if code and hmac.compare_digest(arg.encode(), code.encode()):
+            put(c, 'tg_chat', cid); put(c, 'tg_title', f"shaxsiy: {chat.get('first_name', '')}"[:80])
+            c.execute("delete from settings where k='tg_code'")
+            c.commit()
+            return send_tg(token, cid, "✅ ANDOZ sayti ulandi. Buyurtmalar shu yerga keladi.")
+        linked = re.fullmatch(r'o(\d+)_([\w-]+)', arg)
+        if linked:
+            try: o = find(c, linked[1], linked[2])
+            except Err: o = None
+            if o and o['kind'] == 'shop':
+                c.execute('update orders set tg=? where id=?', (cid, o['id']))
+                c.commit()
+                o = find(c, o['id'], o['token'])
+                return tell(c, o, o['status'] if o['status'] != 'new' else 'receipt' if o['receipt'] else 'new')
+        lang = 'ru' if (m.get('from') or {}).get('language_code') == 'ru' else 'uz'
+        t = CUSTOMER[lang]
+    def run():
+        try:   # also replaces whatever button and keyboard an older service left in this chat
+            tg(token, 'setChatMenuButton', chat_id=int(cid), menu_button={'type': 'web_app', 'text': t['shop'], 'web_app': {'url': SITE}})
+            tg(token, 'sendMessage', chat_id=cid, text='☕ ANDOZ', reply_markup={'remove_keyboard': True})
+            tg(token, 'sendMessage', chat_id=cid, text=t['hello'], reply_markup=web_button(t['shop'], SITE))
         except Err: print('telegram send failed', flush=True)
     threading.Thread(target=run, daemon=True).start()
 
@@ -107,32 +192,22 @@ def about(o):
 def connect(c, d):
     token = text(d.get('token'), 100) or setting(c, 'tg_token')
     if not re.fullmatch(r'\d+:[\w-]{30,}', token): raise Err(400, 'token')
-    tg(token, 'deleteWebhook')   # a bot still hooked to an old service cannot be asked for its groups
-    me = d.get('mode') == 'me'
-    updates = tg(token, 'getUpdates', offset=-100, allowed_updates=['message', 'my_chat_member'])
-    put(c, 'tg_token', token)
-    # The bot is open to customers, so a private chat counts only if it sent the one-time code from the admin's own link.
-    code = setting(c, 'tg_code') or secrets.token_hex(8)
-    put(c, 'tg_code', code)
+    bot = tg(token, 'getMe')['username']
+    secret = setting(c, 'tg_secret') or secrets.token_hex(24)
+    put(c, 'tg_token', token); put(c, 'tg_bot', bot); put(c, 'tg_secret', secret)
     c.commit()
-    if me:
-        found = [u['message']['chat'] for u in updates if u.get('message', {}).get('chat', {}).get('type') == 'private'
-                 and u['message'].get('text') == f'/start {code}']
-    else:
-        found = [u[k]['chat'] for u in updates for k in ('message', 'my_chat_member')
-                 if k in u and u[k]['chat']['type'] in ('group', 'supergroup')]
-    if found:
-        chat = str(found[-1]['id'])
-        title = f"shaxsiy: {found[-1].get('first_name', '')}" if me else found[-1].get('title', '')
-    else:
-        chat, title = setting(c, 'tg_chat'), setting(c, 'tg_title')
-        if me and not title.startswith('shaxsiy'):
-            return {'link': f"https://t.me/{tg(token, 'getMe')['username']}?start={code}"}
-        if not chat: raise Err(400, 'nogroup')
-    tg(token, 'sendMessage', chat_id=chat, text="✅ ANDOZ sayti ulandi. Buyurtmalar shu yerga keladi.")
-    put(c, 'tg_chat', chat); put(c, 'tg_title', title)
-    c.execute("delete from settings where k='tg_code'")
-    return {'ok': 1, 'title': title}
+    tg(token, 'setWebhook', url=SITE + '/tg', secret_token=secret, allowed_updates=['message', 'my_chat_member'])
+    tg(token, 'setChatMenuButton', menu_button={'type': 'web_app', 'text': "Do'kon", 'web_app': {'url': SITE}})
+    if d.get('mode') == 'me':
+        if not setting(c, 'tg_title').startswith('shaxsiy'):
+            code = secrets.token_hex(8)
+            put(c, 'tg_code', code)
+            return {'link': f'https://t.me/{bot}?start={code}'}
+    elif setting(c, 'tg_group'):
+        put(c, 'tg_chat', setting(c, 'tg_group')); put(c, 'tg_title', setting(c, 'tg_group_title'))
+    elif setting(c, 'tg_title').startswith('shaxsiy') or not setting(c, 'tg_chat'): raise Err(400, 'nogroup')
+    tg(token, 'sendMessage', chat_id=setting(c, 'tg_chat'), text="✅ ANDOZ sayti ulandi. Buyurtmalar shu yerga keladi.")
+    return {'ok': 1, 'title': setting(c, 'tg_title')}
 
 def stock_back(c, o):
     for l in json.loads(o['items']): c.execute('update products set stock=stock+? where id=?', (l['qty'], l['id']))
@@ -142,6 +217,7 @@ def expire(c):
     for o in c.execute("select * from orders where deadline < ? and (status='partial' or (status='new' and receipt is null))", (int(time.time()),)).fetchall():
         stock_back(c, o)
         c.execute("update orders set status='expired' where id=?", (o['id'],))
+        tell(c, o, 'expired')
 
 def find(c, oid, token):
     o = c.execute('select * from orders where id=?', (oid,)).fetchone()
@@ -151,7 +227,8 @@ def find(c, oid, token):
 def view(c, o):
     left = max(0, o['deadline'] - int(time.time())) if o['deadline'] else 0
     return {'id': o['id'], 't': o['token'], 'kind': o['kind'], 'total': o['total'], 'status': o['status'], 'left': left,
-            'receipt': bool(o['receipt']), 'card': setting(c, 'card'), 'holder': setting(c, 'holder')}
+            'receipt': bool(o['receipt']), 'track': o['track'], 'linked': bool(o['tg']), 'bot': setting(c, 'tg_bot'),
+            'card': setting(c, 'card'), 'holder': setting(c, 'holder')}
 
 def image(data, limit):
     raw = base64.b64decode(data)
@@ -173,6 +250,7 @@ def receipt(d):
             except OSError: pass
         c.execute("update orders set receipt=?, status='new' where id=?", (name, o['id']))
         c.commit()
+        tell(c, o, 'receipt')
         notify(f"🧾 Buyurtma #{o['id']}: chek yuklandi. Bank ilovasida tekshiring.\n{about(o)}\nhttps://andozcoffee.uz/admin")
         return view(c, find(c, o['id'], o['token']))
 
@@ -200,7 +278,10 @@ def order(d):
         n = c.execute('insert into orders(ts,kind,name,phone,address,items,total,token,deadline) values(?,?,?,?,?,?,?,?,?)',
             (now, kind, name, phone, addr, json.dumps(lines, ensure_ascii=False), total, token, now + PAY_TIME if kind == 'shop' else None)).lastrowid
         c.commit()
+        c.execute('update orders set tg=?, lang=? where id=?', (init_data_user(c, d.get('tg')), 'ru' if d.get('lang') == 'ru' else 'uz', n))
+        c.commit()
         o = find(c, n, token)
+        tell(c, o, 'new')
         notify((f'🛒 Yangi buyurtma #{n}' if kind == 'shop' else f'🤝 B2B so\'rov #{n}') + '\n' + about(o) + '\nhttps://andozcoffee.uz/admin')
         return view(c, o)
 
@@ -259,6 +340,13 @@ class H(BaseHTTPRequestHandler):
             # JSON only, so other sites cannot post forms with the admin cookie
             if not self.headers.get('Content-Type', '').startswith('application/json'): raise Err(415, 'type')
             n = int(self.headers.get('Content-Length', 0))
+            if self.path == '/tg':
+                with db() as c: secret = setting(c, 'tg_secret')
+                got = self.headers.get('X-Telegram-Bot-Api-Secret-Token', '')
+                if not secret or not hmac.compare_digest(got.encode(), secret.encode()) or not 0 < n <= 200_000: raise Err(403, 'no')
+                try: update(json.loads(self.rfile.read(n)))
+                except Exception as e: print('update failed', type(e).__name__, flush=True)   # never make Telegram retry
+                return self.send(200, {'ok': 1})
             if not 0 < n <= (6_000_000 if self.admin() else 4_100_000 if self.path == '/api/receipt' else 20_000): raise Err(413, 'size')
             d = json.loads(self.rfile.read(n))
             p = self.path
@@ -309,14 +397,18 @@ class H(BaseHTTPRequestHandler):
                 elif p == '/api/admin/order':
                     o = c.execute('select * from orders where id=?', (d['id'],)).fetchone()
                     s = d.get('status')
-                    if not o or s not in ('paid', 'partial', 'sent', 'cancel') or o['status'] == 'cancel': raise Err(400, 'status')
+                    if not o or s not in ('paid', 'partial', 'sent', 'done', 'cancel') or o['status'] == 'cancel': raise Err(400, 'status')
                     if s == 'partial' and o['status'] not in ('new', 'partial', 'expired'): raise Err(400, 'status')
                     if s == 'cancel' and o['status'] not in RELEASED: stock_back(c, o)
                     if s != 'cancel' and o['status'] == 'expired':   # paid late: reserve again
                         for l in json.loads(o['items']):
                             if not c.execute('update products set stock=stock-? where id=? and stock>=?', (l['qty'], l['id'], l['qty'])).rowcount: raise Err(409, 'stock')
                     deadline = int(time.time()) + HOLD_TIME if s == 'partial' else o['deadline']
-                    c.execute('update orders set status=?, deadline=? where id=?', (s, deadline, o['id']))
+                    track = text(d.get('track'), 300) or o['track']
+                    if track and not track.startswith('https://'): raise Err(400, 'track')
+                    c.execute('update orders set status=?, deadline=?, track=? where id=?', (s, deadline, track, o['id']))
+                    c.commit()
+                    if s != o['status']: tell(c, c.execute('select * from orders where id=?', (o['id'],)).fetchone(), s)
                 else: raise Err(404, 'path')
             self.send(200, {'ok': 1})
         except Err as e: self.send(e.code, e.body)
