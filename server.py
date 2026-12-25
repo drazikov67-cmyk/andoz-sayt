@@ -276,13 +276,24 @@ def receipt(d):
         notify(f"🧾 Buyurtma #{o['id']}: chek yuklandi. Bank ilovasida tekshiring.\n{about(o)}\nhttps://andozcoffee.uz/admin")
         return view(c, find(c, o['id'], o['token']))
 
-def order(d):
+MAX_UNPAID, MAX_HOUR = 2, 5   # per customer: unpaid orders at once; orders per network address per hour
+ORDERS_BY_IP = {}
+
+def order(d, ip=''):
     name, phone, addr = text(d.get('name')), text(d.get('phone'), 30), text(d.get('address'), 400)
     kind = 'b2b' if d.get('kind') == 'b2b' else 'shop'
     if not name or len(re.sub(r'\D', '', phone)) < 9 or (kind == 'shop' and not addr): raise Err(400, 'fields')
     with LOCK, db() as c:
         expire(c)
         c.commit()
+        # one prankster must not be able to reserve the whole stock
+        recent = [t for t in ORDERS_BY_IP.get(ip, []) if t > time.time() - 3600]
+        if len(recent) >= MAX_HOUR: raise Err(429, 'many')
+        if kind == 'shop':
+            uid, tail = init_data_user(c, d.get('tg')), re.sub(r'\D', '', phone)[-9:]
+            unpaid = [o for o in c.execute("select phone, tg from orders where kind='shop' and status in ('new','partial')").fetchall()
+                      if re.sub(r'\D', '', o['phone'])[-9:] == tail or (uid and o['tg'] == uid)]
+            if len(unpaid) >= MAX_UNPAID: raise Err(429, 'many')
         lines, total = [], 0
         if kind == 'shop':
             items = d.get('items')
@@ -300,6 +311,7 @@ def order(d):
         n = c.execute('insert into orders(ts,kind,name,phone,address,items,total,token,deadline) values(?,?,?,?,?,?,?,?,?)',
             (now, kind, name, phone, addr, json.dumps(lines, ensure_ascii=False), total, token, now + PAY_TIME if kind == 'shop' else None)).lastrowid
         c.commit()
+        ORDERS_BY_IP[ip] = recent + [time.time()]
         c.execute('update orders set tg=?, lang=? where id=?', (init_data_user(c, d.get('tg')), 'ru' if d.get('lang') == 'ru' else 'uz', n))
         c.commit()
         o = find(c, n, token)
@@ -372,7 +384,7 @@ class H(BaseHTTPRequestHandler):
             if not 0 < n <= (6_000_000 if self.admin() else 4_100_000 if self.path == '/api/receipt' else 20_000): raise Err(413, 'size')
             d = json.loads(self.rfile.read(n))
             p = self.path
-            if p == '/api/order': return self.send(200, order(d))
+            if p == '/api/order': return self.send(200, order(d, self.headers.get('X-Forwarded-For', self.client_address[0]).split(',')[-1].strip()))
             if p == '/api/myorders': return self.send(200, my_orders(d))
             if p == '/api/receipt': return self.send(200, receipt(d))
             if p == '/api/login':
