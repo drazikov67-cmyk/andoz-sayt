@@ -4,6 +4,7 @@ import base64, hashlib, hmac, json, os, re, secrets, sqlite3, threading, time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from http.cookies import SimpleCookie
 from urllib.parse import parse_qsl
+from urllib.request import Request, urlopen
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DATA = os.environ.get('DATA', os.path.join(ROOT, 'data'))
@@ -80,6 +81,45 @@ def money(v):
 class Err(Exception):
     def __init__(self, code, key, **extra): self.code, self.body = code, {'error': key, **extra}
 
+TG_API = os.environ.get('TG_API', 'https://api.telegram.org')
+
+def tg(token, method, **data):
+    """One Telegram call. Errors never carry the token."""
+    try:
+        r = urlopen(Request(f'{TG_API}/bot{token}/{method}', data=json.dumps(data).encode(), headers={'Content-Type': 'application/json'}), timeout=15)
+        return json.load(r)['result']
+    except Exception:
+        raise Err(400, 'telegram') from None
+
+def notify(msg):
+    """Best effort and in the background: a Telegram problem must never break an order."""
+    with db() as c: token, chat = setting(c, 'tg_token'), setting(c, 'tg_chat')
+    if not token or not chat: return
+    def run():
+        try: tg(token, 'sendMessage', chat_id=chat, text=msg[:4000])
+        except Err: print('telegram send failed', flush=True)
+    threading.Thread(target=run, daemon=True).start()
+
+def about(o):
+    lines = ''.join(f"\n• {l['name']} × {l['qty']}" for l in json.loads(o['items']))
+    return f"{o['name']}, {o['phone']}\n{o['address']}{lines}" + (f"\nJami: {o['total']:,} so'm".replace(',', ' ') if o['kind'] == 'shop' else '')
+
+def connect(c, d):
+    token = text(d.get('token'), 100) or setting(c, 'tg_token')
+    if not re.fullmatch(r'\d+:[\w-]{30,}', token): raise Err(400, 'token')
+    groups = [u[k]['chat'] for u in tg(token, 'getUpdates') for k in ('message', 'my_chat_member')
+              if k in u and u[k]['chat']['type'] in ('group', 'supergroup')]
+    put(c, 'tg_token', token)
+    c.commit()
+    if groups:
+        chat, title = str(groups[-1]['id']), groups[-1].get('title', '')
+    else:
+        chat, title = setting(c, 'tg_chat'), setting(c, 'tg_title')
+        if not chat: raise Err(400, 'nogroup')
+    tg(token, 'sendMessage', chat_id=chat, text="✅ ANDOZ sayti ulandi. Buyurtmalar shu guruhga keladi.")
+    put(c, 'tg_chat', chat); put(c, 'tg_title', title)
+    return {'ok': 1, 'title': title}
+
 def stock_back(c, o):
     for l in json.loads(o['items']): c.execute('update products set stock=stock+? where id=?', (l['qty'], l['id']))
 
@@ -118,6 +158,8 @@ def receipt(d):
             try: os.remove(os.path.join(REC, o['receipt']))
             except OSError: pass
         c.execute("update orders set receipt=?, status='new' where id=?", (name, o['id']))
+        c.commit()
+        notify(f"🧾 Buyurtma #{o['id']}: chek yuklandi. Bank ilovasida tekshiring.\n{about(o)}\nhttps://andozcoffee.uz/admin")
         return view(c, find(c, o['id'], o['token']))
 
 def order(d):
@@ -143,7 +185,10 @@ def order(d):
         now, token = int(time.time()), secrets.token_urlsafe(16)
         n = c.execute('insert into orders(ts,kind,name,phone,address,items,total,token,deadline) values(?,?,?,?,?,?,?,?,?)',
             (now, kind, name, phone, addr, json.dumps(lines, ensure_ascii=False), total, token, now + PAY_TIME if kind == 'shop' else None)).lastrowid
-        return view(c, find(c, n, token))
+        c.commit()
+        o = find(c, n, token)
+        notify((f'🛒 Yangi buyurtma #{n}' if kind == 'shop' else f'🤝 B2B so\'rov #{n}') + '\n' + about(o) + '\nhttps://andozcoffee.uz/admin')
+        return view(c, o)
 
 class H(BaseHTTPRequestHandler):
     timeout = 30
@@ -186,7 +231,8 @@ class H(BaseHTTPRequestHandler):
                 if not self.admin(): return self.send(401, {'error': 'auth'})
                 return self.send(200, {'products': [dict(r) for r in c.execute('select * from products')],
                     'orders': [dict(r) for r in c.execute('select * from orders order by id desc limit 200')],
-                    'card': setting(c, 'card'), 'holder': setting(c, 'holder')})
+                    'card': setting(c, 'card'), 'holder': setting(c, 'holder'),
+                    'telegram': setting(c, 'tg_title') if setting(c, 'tg_chat') else None})
         m = re.fullmatch(r'/img/([\w-]+\.(?:jpg|png|webp))', path)
         f = os.path.join(IMG, m[1]) if m else {'/': 'index.html', '/admin': 'admin.html'}.get(path)
         if f and not m: f = os.path.join(ROOT, 'static', f)
@@ -242,6 +288,8 @@ class H(BaseHTTPRequestHandler):
                     salt = secrets.token_hex(16); put(c, 'pw', salt + ':' + pwhash(new, salt))
                     keep = SimpleCookie(self.headers.get('Cookie', ''))['s'].value   # sign out every other device
                     for t in [t for t in SESSIONS if t != keep]: del SESSIONS[t]
+                elif p == '/api/admin/telegram':
+                    return self.send(200, connect(c, d))
                 elif p == '/api/admin/settings':
                     put(c, 'card', text(d.get('card'), 40)); put(c, 'holder', text(d.get('holder'), 80))
                 elif p == '/api/admin/order':
