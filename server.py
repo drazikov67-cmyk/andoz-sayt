@@ -378,7 +378,7 @@ def update(u):
     threading.Thread(target=run, daemon=True).start()
 
 def about(o):
-    lines = ''.join(f"\n• {l['name']} × {l['qty']}" for l in json.loads(o['items']))
+    lines = ''.join(f"\n• {l['name']} × {l['qty']}" + (f"\n  🎁 + {l['gift']} ta kapsula sovg'a" if l.get('gift') else '') for l in json.loads(o['items']))
     where = o['address'] + (f"\n📍 {map_link(o['loc'])}" if o['loc'] else '')
     return f"{o['name']}, {o['phone']}\n{where}{lines}" + (f"\nJami: {o['total']:,} so'm".replace(',', ' ') if o['kind'] == 'shop' else '')
 
@@ -498,7 +498,7 @@ def order(d, ip=''):
                 if q > p['stock']: raise Err(409, 'stock', id=pid, left=p['stock'])
                 price = p['sale'] or p['price']
                 c.execute('update products set stock=stock-? where id=?', (q, pid))
-                lines.append({'id': pid, 'name': p['name_uz'] + (f" ({p['color']})" if p['color'] else ''), 'qty': q, 'price': price})
+                lines.append({'id': pid, 'name': p['name_uz'] + (f" ({p['color']})" if p['color'] else ''), 'qty': q, 'price': price, **({'gift': 10 * q} if p['grp'] == 'portable' else {})})
                 total += q * price
         now, token = int(time.time()), secrets.token_urlsafe(16)
         n = c.execute('insert into orders(ts,kind,name,phone,address,items,total,token,deadline) values(?,?,?,?,?,?,?,?,?)',
