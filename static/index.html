@@ -19,10 +19,12 @@ nav{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid 
 nav a{flex:1;min-height:58px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:#8a7d62;font-size:12px;position:relative}
 nav a.on{color:#1c1c1c;font-weight:700}nav svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 nav i{position:absolute;top:4px;left:calc(50% + 6px);background:#a3261c;color:#fff;border-radius:10px;min-width:18px;height:18px;font:700 11px/18px system-ui;text-align:center;padding:0 4px}
-.ban{position:relative;height:190px;border-radius:16px;overflow:hidden;background:#1c1c1c;color:#f5f0e7;flex:none}
-.sl{position:absolute;inset:0;display:flex;align-items:center;gap:8px;padding:18px;opacity:0;visibility:hidden;transition:opacity .4s,visibility .4s;cursor:pointer}.sl.on{opacity:1;visibility:visible}
-.sl>div{flex:1;min-width:0}.sl h1,.sl h2{font-size:21px}.sl p{margin:6px 0 0;font-size:14px;color:#ccba92}.sl img{width:40%;max-width:170px;aspect-ratio:1;object-fit:cover;border-radius:12px}
-.dots{position:absolute;bottom:8px;left:0;right:0;display:flex;justify-content:center;gap:6px}.dots b{width:6px;height:6px;border-radius:3px;background:#66604f}.dots b.on{background:#ccba92}
+.ban{position:relative;aspect-ratio:2/1;border-radius:16px;overflow:hidden;background:#140a07;color:#f5f0e7;flex:none}
+.sl{position:absolute;inset:0;opacity:0;visibility:hidden;transition:opacity .4s,visibility .4s;cursor:pointer}.sl.on{opacity:1;visibility:visible}
+.sl img{width:100%;height:100%;object-fit:cover;display:block}
+.sl>div{position:absolute;left:0;top:0;bottom:0;width:44%;display:flex;flex-direction:column;justify-content:center;padding:0 0 6px 4%;text-shadow:0 1px 6px #000}
+.sl.set>div{width:37%}.sl h2{margin:0;font-size:clamp(15px,4.4vw,32px);line-height:1.15}.sl p{margin:6px 0 0;font-size:clamp(11px,3.1vw,18px);line-height:1.35;color:#ccba92}
+.dots{position:absolute;bottom:8px;left:4%;display:flex;gap:6px}.dots b{width:6px;height:6px;border-radius:3px;background:#66604f}.dots b.on{background:#ccba92}
 .iw{position:relative}.off{position:absolute;top:6px;left:6px;background:#a3261c;color:#fff;border-radius:8px;padding:2px 7px;font:700 12px system-ui;pointer-events:none}
 .st{font-size:12px;color:#6d6350}.save{color:#2e7d32;font-weight:600}.ord{cursor:pointer}
 details{background:#fff;border-radius:12px;padding:12px}h1,h2{margin:4px 0;line-height:1.2}
@@ -78,8 +80,8 @@ function navBar(h){const t=T[L],n=Object.values(cart).reduce((a,b)=>a+b,0),item=
  $('nav').innerHTML=item('','home',t.catalog,h!=='cart'&&h!=='orders'&&h!=='done')+item('cart','cart',t.cart,h==='cart',n)+item('orders','orders',t.orders,h==='orders'||h==='done')}
 // Banner slides fade in place, so nothing on the page moves
 let slide=0,slides=1;
-function banner(){const t=T[L],list=[{h:t.h,p:t.sub},...[P.find(p=>p.grp==='portable'&&p.color===color),by('set')].filter(p=>p&&p.stock&&p.img).map(p=>({h:esc(p['name_'+L]),p:(p.free?t.free+' · ':'')+fmt(price(p)),img:p.img,id:p.id}))];
- slides=list.length;slide%=slides;return`<div class="ban">${list.map((s,i)=>`<div class="sl ${i===slide?'on':''}" ${s.id?`onclick="location.hash='p-${s.id}'"`:''}><div><h2>${s.h}</h2><p>${s.p}</p></div>${s.img?`<img src="/img/${s.img}" alt="">`:''}</div>`).join('')}<div class="dots">${list.map((s,i)=>`<b class="${i===slide?'on':''}"></b>`).join('')}</div></div>`}
+function banner(){const t=T[L],list=[[P.find(p=>p.id==='portable-black')||P.find(p=>p.grp==='portable'&&p.color==='black'),'portable'],[by('set'),'set'],[by('grinder'),'grinder']].filter(x=>x[0]);
+ slides=list.length;slide%=slides||1;return`<div class="ban">${list.map(([p,pic],i)=>`<div class="sl ${pic} ${i===slide?'on':''}" onclick="location.hash='p-${p.id}'"><img src="/img/banner-${pic}.jpg" alt=""><div><h2>${esc(p['name_'+L])}</h2><p>${p.free?t.free+'<br>':''}<b>${fmt(price(p))}</b></p></div></div>`).join('')}<div class="dots">${list.map((x,i)=>`<b class="${i===slide?'on':''}"></b>`).join('')}</div></div>`}
 setInterval(()=>{if(document.hidden||slides<2||!document.querySelector('.ban'))return;slide=(slide+1)%slides;for(const q of ['.sl','.dots b'])document.querySelectorAll(q).forEach((e,i)=>e.classList.toggle('on',i===slide))},4500);
 // My orders: tokens kept on this device, plus Telegram orders when opened from the bot
 let history_=null;
