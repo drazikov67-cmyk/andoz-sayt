@@ -40,6 +40,8 @@ def init():
         create table if not exists settings(k text primary key, v text);''')
         for r in SEED:
             c.execute('insert or ignore into products(id,grp,color,name_uz,name_ru,price,free,img,desc_uz,desc_ru) values(?,?,?,?,?,?,?,?,?,?)', r)
+        for i in ('set','beans','capsule'):
+            c.execute("update products set img=? where id=? and img=''", (f'andoz-{i}.jpg', i))
 
 def setting(c, k, d=''):
     r = c.execute('select v from settings where k=?', (k,)).fetchone()
