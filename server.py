@@ -190,9 +190,12 @@ def about(o):
     return f"{o['name']}, {o['phone']}\n{o['address']}{lines}" + (f"\nJami: {o['total']:,} so'm".replace(',', ' ') if o['kind'] == 'shop' else '')
 
 def connect(c, d):
-    token = text(d.get('token'), 100) or setting(c, 'tg_token')
-    if not re.fullmatch(r'\d+:[\w-]{30,}', token): raise Err(400, 'token')
-    bot = tg(token, 'getMe')['username']
+    pasted = text(d.get('token'), 2000)
+    found = re.search(r'\d{6,}:[\w-]{30,}', pasted)   # the whole BotFather message may be pasted
+    token = found[0] if found else '' if pasted else setting(c, 'tg_token')
+    if not token: raise Err(400, 'token')
+    try: bot = tg(token, 'getMe')['username']
+    except Err: raise Err(400, 'deadtoken') from None
     secret = setting(c, 'tg_secret') or secrets.token_hex(24)
     put(c, 'tg_token', token); put(c, 'tg_bot', bot); put(c, 'tg_secret', secret)
     c.commit()
