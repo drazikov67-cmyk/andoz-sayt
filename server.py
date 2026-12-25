@@ -233,6 +233,25 @@ def view(c, o):
             'receipt': bool(o['receipt']), 'track': o['track'], 'linked': bool(o['tg']), 'bot': setting(c, 'tg_bot'),
             'card': setting(c, 'card'), 'holder': setting(c, 'holder')}
 
+def my_orders(d):
+    """The customer's own orders: those this device holds a token for, plus those of their signed Telegram id."""
+    refs = d.get('refs') if isinstance(d.get('refs'), list) else []
+    with LOCK, db() as c:
+        expire(c)
+        c.commit()
+        found = {}
+        for r in refs[:30]:
+            try: o = find(c, int(r['id']), r['t'])
+            except (Err, KeyError, TypeError, ValueError): continue
+            found[o['id']] = o
+        uid = init_data_user(c, d.get('tg'))
+        if uid:
+            for o in c.execute("select * from orders where tg=? and kind='shop' order by id desc limit 30", (uid,)).fetchall():
+                if o['token']: found[o['id']] = o
+        return [{'id': o['id'], 't': o['token'], 'ts': o['ts'], 'total': o['total'], 'status': o['status'], 'receipt': bool(o['receipt']),
+                 'items': [{'name': l['name'], 'qty': l['qty']} for l in json.loads(o['items'])]}
+                for o in sorted(found.values(), key=lambda o: -o['id']) if o['kind'] == 'shop']
+
 def image(data, limit):
     raw = base64.b64decode(data)
     ext = 'jpg' if raw[:3] == b'\xff\xd8\xff' else 'png' if raw[:8] == b'\x89PNG\r\n\x1a\n' else None
@@ -354,6 +373,7 @@ class H(BaseHTTPRequestHandler):
             d = json.loads(self.rfile.read(n))
             p = self.path
             if p == '/api/order': return self.send(200, order(d))
+            if p == '/api/myorders': return self.send(200, my_orders(d))
             if p == '/api/receipt': return self.send(200, receipt(d))
             if p == '/api/login':
                 pw = str(d.get('password', ''))
