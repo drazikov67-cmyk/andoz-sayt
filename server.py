@@ -20,13 +20,14 @@ SEED = [
  ('portable-black','portable','black','Andoz portativ kofe apparati','Портативная кофемашина Andoz',1500000,1,'andoz-komplekt.jpg','',''),
  ('portable-green','portable','green','Andoz portativ kofe apparati','Портативная кофемашина Andoz',1500000,1,'andoz-olive.jpg','',''),
  ('portable-orange','portable','orange','Andoz portativ kofe apparati','Портативная кофемашина Andoz',1500000,1,'andoz-orange.jpg','',''),
- ('set','set','','Andoz barista set','Бариста-сет Andoz',2700000,1,'','Apparat, kofemolka va 250 g kofe doni.','Кофемашина, кофемолка и 250 г зернового кофе.'),
+ ('set','set','','Andoz barista set','Бариста-сет Andoz',2700000,1,'','Qora apparat, kofemolka va 250 g kofe doni.','Чёрная кофемашина, кофемолка и 250 г зернового кофе.'),
  ('grinder','grinder','','Andoz kofemolka','Кофемолка Andoz',900000,0,'andoz-kofemolka.jpg','',''),
  ('stand','stand','','Andoz stand','Подставка Andoz',200000,0,'andoz-stand.jpg','',''),
  ('cup','cup','','Metall chashka','Металлическая чашка',100000,0,'andoz-stakan.jpg','',''),
  ('basket','basket','','Portafiltr basket','Корзина для портафильтра',50000,0,'andoz-basket.jpg','',''),
  ('beans','beans','','Kofe doni 250 g, 100% arabika','Кофе в зёрнах 250 г, 100% арабика',130000,0,'','',''),
- ('capsule','capsule','','Nespresso kapsula (1 dona)','Капсула Nespresso (1 шт.)',10000,0,'','',''),
+ ('capsule','capsule','','Nespresso kapsula 50/50, qizil (1 dona)','Капсула Nespresso 50/50, красная (1 шт.)',10000,0,'','',''),
+ ('capsule-arabica','capsule','','Nespresso kapsula 100% arabika (1 dona)','Капсула Nespresso 100% арабика (1 шт.)',10000,0,'','',''),
 ]
 
 def init():
@@ -42,6 +43,12 @@ def init():
             c.execute('insert or ignore into products(id,grp,color,name_uz,name_ru,price,free,img,desc_uz,desc_ru) values(?,?,?,?,?,?,?,?,?,?)', r)
         for i in ('set','beans','capsule'):
             c.execute("update products set img=? where id=? and img=''", (f'andoz-{i}.jpg', i))
+        # bring rows created by the first install up to date without touching admin edits
+        new = {r[0]: r for r in SEED}
+        for col, at, old in (('name_uz', 3, 'Nespresso kapsula (1 dona)'), ('name_ru', 4, 'Капсула Nespresso (1 шт.)')):
+            c.execute(f'update products set {col}=? where id=? and {col}=?', (new['capsule'][at], 'capsule', old))
+        for col, at, old in (('desc_uz', 8, 'Apparat, kofemolka va 250 g kofe doni.'), ('desc_ru', 9, 'Кофемашина, кофемолка и 250 г зернового кофе.')):
+            c.execute(f'update products set {col}=? where id=? and {col}=?', (new['set'][at], 'set', old))
 
 def setting(c, k, d=''):
     r = c.execute('select v from settings where k=?', (k,)).fetchone()
