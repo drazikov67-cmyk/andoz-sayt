@@ -4,7 +4,7 @@ set -eu
 cd /opt/andoz
 id andoz >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin andoz
 mkdir -p /var/lib/andoz/img
-cp -n img/*.jpg /var/lib/andoz/img/
+cp -n img/*.jpg img/*.png /var/lib/andoz/img/
 chown -R andoz:andoz /var/lib/andoz
 chmod 750 /var/lib/andoz
 cat > /etc/systemd/system/andoz.service <<'UNIT'
