@@ -424,7 +424,8 @@ def view(c, o):
     left = max(0, o['deadline'] - int(time.time())) if o['deadline'] else 0
     return {'id': o['id'], 't': o['token'], 'kind': o['kind'], 'total': o['total'], 'status': o['status'], 'left': left,
             'receipt': bool(o['receipt']), 'loc': bool(o['loc']), 'track': o['track'], 'linked': bool(o['tg']), 'bot': setting(c, 'tg_bot'),
-            'card': setting(c, 'card'), 'holder': setting(c, 'holder')}
+            'card': setting(c, 'card'), 'holder': setting(c, 'holder'),
+            'items': [{k: l[k] for k in ('id', 'name', 'qty', 'price', 'gift') if k in l} for l in json.loads(o['items'])]}
 
 def my_orders(d):
     """The customer's own orders: those this device holds a token for, plus those of their signed Telegram id."""
@@ -442,7 +443,7 @@ def my_orders(d):
             for o in c.execute("select * from orders where tg=? and kind='shop' order by id desc limit 30", (uid,)).fetchall():
                 if o['token']: found[o['id']] = o
         return [{'id': o['id'], 't': o['token'], 'ts': o['ts'], 'total': o['total'], 'status': o['status'], 'receipt': bool(o['receipt']),
-                 'items': [{'name': l['name'], 'qty': l['qty']} for l in json.loads(o['items'])]}
+                 'items': [{'id': l['id'], 'name': l['name'], 'qty': l['qty']} for l in json.loads(o['items'])]}
                 for o in sorted(found.values(), key=lambda o: -o['id']) if o['kind'] == 'shop']
 
 def image(data, limit):
