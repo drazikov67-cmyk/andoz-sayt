@@ -32,6 +32,9 @@ nav i{position:absolute;top:4px;left:calc(50% + 6px);background:#a3261c;color:#f
 #snow i{position:absolute;top:-12px;border-radius:50%;background:#fff;box-shadow:0 0 4px #9fb4c8;animation:fall linear infinite;will-change:transform}
 @keyframes fall{to{transform:translate3d(var(--dx),105vh,0)}}
 #snow[hidden]{display:none}
+/* snow piles up above the bottom bar */
+#drift{position:absolute;left:0;right:0;bottom:calc(58px + env(safe-area-inset-bottom));height:44px;transform-origin:bottom;animation:pile 45s ease-out forwards;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 50' preserveAspectRatio='none'%3E%3Cpath d='M-5 34H0C18 22 34 18 54 28S90 42 112 30S146 14 166 26S190 38 200 34H205V60H-5Z' fill='%23ffffff' stroke='%23c3d2e4' stroke-width='1'/%3E%3C/svg%3E") 0 100%/260px 100% repeat-x,url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 50' preserveAspectRatio='none'%3E%3Cpath d='M-5 22H0C15 6 30 4 46 17S78 34 98 18S128 2 146 16S182 32 200 22H205V60H-5Z' fill='%23e3ebf4' stroke='%23c3d2e4' stroke-width='1'/%3E%3C/svg%3E") 90px 100%/340px 100% repeat-x}
+@keyframes pile{from{transform:scaleY(0)}to{transform:scaleY(1)}}
 @media(prefers-reduced-motion:reduce){#snow{display:none}}
 details{background:#fff;border-radius:12px;padding:12px}h1,h2{margin:4px 0;line-height:1.2}
 </style></head><body>
@@ -128,6 +131,7 @@ async function share(id,b){const p=by(id),url=location.origin+'/#p-'+id,text=p['
 // Winter snow (December to February): a few CSS-animated dots, no work in JavaScript after this
 if([11,0,1].includes(new Date().getMonth()))for(let i=0;i<28;i++){const f=document.createElement('i'),r=Math.random,s=3+r()*5,t=8+r()*9;
  f.style.cssText=`left:${r()*100}%;width:${s}px;height:${s}px;opacity:${.55+r()*.4};animation-duration:${t}s;animation-delay:${-r()*t}s;--dx:${r()*80-40}px`;$('snow').append(f)}
+if([11,0,1].includes(new Date().getMonth())){const d=document.createElement('div');d.id='drift';$('snow').append(d)}
 function render(){const t=T[L],h=location.hash.slice(1);document.documentElement.lang=L;for(const b of $('lang').children){b.classList.toggle('sel',b.dataset.l===L);b.setAttribute('aria-pressed',b.dataset.l===L)}
  navBar(h);$('snow').hidden=h==='cart'||h==='done';let o='';
  if(h==='cart'){const ids=Object.keys(cart);o=ids.length?ids.map(id=>{const p=by(id);return`<div class="c"><div class="r"><span>${nm(p)}</span><b>${fmt(price(p)*cart[id])}</b></div>${gift(p,cart[id])}${buy(p)}<small>${p.free?t.free:t.paid}</small></div>`}).join('')+`<h2>${t.total}: ${fmt(ids.reduce((s,i)=>s+price(by(i))*cart[i],0))}</h2>`+form('shop'):`<h2>${t.empty}</h2>`}
