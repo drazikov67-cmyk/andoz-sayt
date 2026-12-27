@@ -46,8 +46,11 @@ def init():
           address text, items text, total int, status text default 'new');
         create table if not exists settings(k text primary key, v text);''')
         have = {r['name'] for r in c.execute('pragma table_info(orders)')}
-        for col, kind in (('token', 'text'), ('deadline', 'int'), ('receipt', 'text'), ('tg', 'text'), ('lang', 'text'), ('track', 'text'), ('loc', 'text'), ('msg', 'text'), ('src', 'text')):
+        for col, kind in (('token', 'text'), ('deadline', 'int'), ('receipt', 'text'), ('tg', 'text'), ('lang', 'text'), ('track', 'text'), ('loc', 'text'), ('msg', 'text'), ('src', 'text'), ('note', 'text')):
             if col not in have: c.execute(f'alter table orders add column {col} {kind}')
+        cols = {r['name'] for r in c.execute('pragma table_info(products)')}
+        for col, kind in (('hidden', 'int default 0'), ('photos', "text default ''")):
+            if col not in cols: c.execute(f'alter table products add column {col} {kind}')
         for r in SEED:
             c.execute('insert or ignore into products(id,grp,color,name_uz,name_ru,price,free,img,desc_uz,desc_ru) values(?,?,?,?,?,?,?,?,?,?)', r)
         for i in ('set','beans','capsule'):
@@ -59,6 +62,24 @@ def init():
             c.execute(f'update products set {col}=? where id=? and {col}=?', (new['capsule'][at], 'capsule', old))
         for col, at, old in (('desc_uz', 8, 'Apparat, kofemolka va 250 g kofe doni.'), ('desc_ru', 9, 'Кофемашина, кофемолка и 250 г зернового кофе.')):
             c.execute(f'update products set {col}=? where id=? and {col}=?', (new['set'][at], 'set', old))
+
+def backup(now=None):
+    """One copy of the database a day, the last 14 are kept."""
+    d = os.path.join(DATA, 'backup')
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    f = os.path.join(d, time.strftime('shop-%Y-%m-%d.db', time.gmtime((now or time.time()) + 5 * 3600)))
+    if not os.path.exists(f):
+        src, dst = sqlite3.connect(os.path.join(DATA, 'shop.db'), timeout=10), sqlite3.connect(f + '.tmp')
+        try: src.backup(dst)
+        finally: src.close(); dst.close()
+        os.replace(f + '.tmp', f)
+    for old in sorted(n for n in os.listdir(d) if n.endswith('.db'))[:-14]: os.remove(os.path.join(d, old))
+
+def backup_worker():
+    while True:
+        try: backup()
+        except Exception as e: print('backup failed', type(e).__name__, flush=True)
+        time.sleep(3600)
 
 def setting(c, k, d=''):
     r = c.execute('select v from settings where k=?', (k,)).fetchone()
@@ -424,6 +445,7 @@ def update(u):
 def about(o):
     lines = ''.join(f"\n• {l['name']} × {l['qty']}" + (f"\n  🎁 + {l['gift']} ta kapsula sovg'a" if l.get('gift') else '') for l in json.loads(o['items']))
     where = o['address'] + (f"\n📍 {map_link(o['loc'])}" if o['loc'] else '')
+    if o['note']: lines += '\n📝 ' + o['note']
     return f"{o['name']}, {o['phone']}\n{where}{lines}" + (f"\nJami: {o['total']:,} so'm".replace(',', ' ') if o['kind'] == 'shop' else '')
 
 def connect(c, d):
@@ -523,6 +545,12 @@ ORDERS_BY_IP = {}
 def order(d, ip=''):
     name, phone, addr = text(d.get('name')), text(d.get('phone'), 30), text(d.get('address'), 400)
     kind = 'b2b' if d.get('kind') == 'b2b' else 'shop'
+    loc = None
+    if kind == 'shop' and d.get('lat') is not None:
+        try: lat, lon = float(d['lat']), float(d['lon'])
+        except (KeyError, TypeError, ValueError): raise Err(400, 'fields') from None
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180): raise Err(400, 'fields')
+        loc, addr = f'{lat:.6f},{lon:.6f}', addr or 'Lokatsiya yuborilgan'
     if not name or len(re.sub(r'\D', '', phone)) < 9 or (kind == 'shop' and not addr): raise Err(400, 'fields')
     with LOCK, db() as c:
         expire(c)
@@ -542,7 +570,7 @@ def order(d, ip=''):
             for pid, q in items.items():
                 if type(q) is not int or q < 1: raise Err(400, 'qty')
                 p = c.execute('select * from products where id=?', (pid,)).fetchone()
-                if not p: raise Err(400, 'qty')
+                if not p or p['hidden']: raise Err(400, 'qty')
                 if q > p['stock']: raise Err(409, 'stock', id=pid, left=p['stock'])
                 price = p['sale'] or p['price']
                 c.execute('update products set stock=stock-? where id=?', (q, pid))
@@ -555,7 +583,7 @@ def order(d, ip=''):
         ORDERS_BY_IP[ip] = recent + [time.time()]
         src = d.get('src') if d.get('src') in SOURCES else "To'g'ridan-to'g'ri"
         if d.get('tg') and init_data_user(c, d.get('tg')) and d.get('src') not in SOURCES: src = 'Telegram'
-        c.execute('update orders set tg=?, lang=?, src=? where id=?', (init_data_user(c, d.get('tg')), 'ru' if d.get('lang') == 'ru' else 'uz', src, n))
+        c.execute('update orders set tg=?, lang=?, src=?, loc=? where id=?', (init_data_user(c, d.get('tg')), 'ru' if d.get('lang') == 'ru' else 'uz', src, loc, n))
         c.commit()
         o = find(c, n, token)
         tell(c, o, 'new')
@@ -658,7 +686,10 @@ class H(BaseHTTPRequestHandler):
 
     def admin(self):
         t = SimpleCookie(self.headers.get('Cookie', '')).get('s')
-        return bool(t) and SESSIONS.get(t.value, 0) > time.time()
+        return bool(t) and SESSIONS.get(t.value, (0, ''))[0] > time.time()
+
+    def owner(self):
+        return self.admin() and SESSIONS[SimpleCookie(self.headers.get('Cookie', ''))['s'].value][1] == 'owner'
 
     def do_GET(self):
         path = self.path.split('?')[0]
@@ -668,7 +699,7 @@ class H(BaseHTTPRequestHandler):
         if path == '/api/products':
             with LOCK, db() as c:
                 expire(c)
-                return self.send(200, [dict(r) for r in c.execute('select * from products')])
+                return self.send(200, [dict(r) for r in c.execute('select * from products where not ifnull(hidden,0)')])
         if path == '/api/order':
             q = dict(parse_qsl(self.path.partition('?')[2]))
             try:
@@ -688,9 +719,10 @@ class H(BaseHTTPRequestHandler):
                 c.commit()
                 if not setting(c, 'pw'): return self.send(200, {'setup': True})
                 if not self.admin(): return self.send(401, {'error': 'auth'})
-                return self.send(200, {'products': [dict(r) for r in c.execute('select * from products')],
-                    'orders': [dict(r) for r in c.execute('select * from orders order by id desc limit 2000')],
-                    'card': setting(c, 'card'), 'holder': setting(c, 'holder'),
+                orders = [{k: r[k] for k in r.keys() if k not in ('token', 'msg')} for r in c.execute('select * from orders order by id desc limit 2000')]
+                if not self.owner(): return self.send(200, {'role': 'seller', 'products': [], 'orders': orders})
+                return self.send(200, {'role': 'owner', 'products': [dict(r) for r in c.execute('select * from products')],
+                    'orders': orders, 'card': setting(c, 'card'), 'holder': setting(c, 'holder'), 'seller': bool(setting(c, 'pw2')),
                     'telegram': setting(c, 'tg_title') if setting(c, 'tg_chat') else None})
         m = re.fullmatch(r'/img/([\w-]+\.(?:jpg|png|webp))', path)
         f = os.path.join(IMG, m[1]) if m else {'/': 'index.html', '/admin': 'admin.html'}.get(path)
@@ -704,7 +736,7 @@ class H(BaseHTTPRequestHandler):
             if self.path == '/api/admin/video':
                 # raw file body; other sites cannot send it (SameSite=Strict cookie)
                 n = int(self.headers.get('Content-Length', 0))
-                if not self.admin(): raise Err(401, 'auth')
+                if not self.owner(): raise Err(401, 'auth')
                 if not self.headers.get('Content-Type', '').startswith(('video/', 'application/octet-stream')): raise Err(415, 'video')
                 if not 0 < n <= MAX_VIDEO: raise Err(413, 'size')
                 save_video(self.rfile, n)
@@ -735,24 +767,64 @@ class H(BaseHTTPRequestHandler):
                         if len(pw) < 8: raise Err(400, 'short')
                         salt = secrets.token_hex(16); put(c, 'pw', salt + ':' + pwhash(pw, salt))
                     salt, h = setting(c, 'pw').split(':')
-                if not hmac.compare_digest(h, pwhash(pw, salt)):
+                role = 'owner' if hmac.compare_digest(h, pwhash(pw, salt)) else ''
+                if not role:
+                    with db() as c: second = setting(c, 'pw2')
+                    if second and hmac.compare_digest(second.split(':')[1], pwhash(pw, second.split(':')[0])): role = 'seller'
+                if not role:
                     FAILS.append(time.time()); raise Err(401, 'bad')
-                t = secrets.token_urlsafe(32); SESSIONS[t] = time.time() + 7 * 86400
+                t = secrets.token_urlsafe(32); SESSIONS[t] = (time.time() + 7 * 86400, role)
                 secure = '; Secure' if self.headers.get('X-Forwarded-Proto') == 'https' else ''
                 return self.send(200, {'ok': 1}, headers=[('Set-Cookie', f's={t}; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800{secure}')])
             if not self.admin(): raise Err(401, 'auth')
+            if p not in ('/api/admin/order', '/api/admin/orderedit') and not self.owner(): raise Err(403, 'owner')
             with LOCK, db() as c:
-                if p == '/api/admin/product':
+                if p == '/api/admin/newproduct':
+                    name, price, stock = text(d.get('name_uz')), money(d['price']), money(d['stock'])
+                    if not name or not price: raise Err(400, 'name')
+                    pid = 'p' + secrets.token_hex(4)
+                    c.execute('insert into products(id,grp,color,name_uz,name_ru,price,stock,free,img,desc_uz,desc_ru) values(?,?,?,?,?,?,?,?,?,?,?)',
+                        (pid, pid, '', name, text(d.get('name_ru')) or name, price, stock, 1 if d.get('free') else 0, '', text(d.get('desc_uz'), 2000), text(d.get('desc_ru'), 2000) or text(d.get('desc_uz'), 2000)))
+                    c.commit()
+                    return self.send(200, {'ok': 1, 'id': pid})
+                elif p == '/api/admin/hide':
+                    c.execute('update products set hidden=? where id=?', (1 if d.get('hidden') else 0, d['id']))
+                elif p == '/api/admin/photo-delete':
+                    r = c.execute('select photos from products where id=?', (d['id'],)).fetchone()
+                    if not r: raise Err(400, 'photo')
+                    c.execute('update products set photos=? where id=?', (','.join(x for x in (r['photos'] or '').split(',') if x and x != d.get('name')), d['id']))
+                elif p == '/api/admin/orderedit':
+                    o = by_id(c, d['id'])
+                    address = text(d.get('address'), 400)
+                    if not o or not address: raise Err(400, 'fields')
+                    c.execute('update orders set address=?, note=? where id=?', (address, text(d.get('note'), 300), o['id']))
+                    c.commit()
+                    sync_card(o['id'])
+                elif p == '/api/admin/seller':
+                    pw = str(d.get('password', ''))
+                    if pw:
+                        if len(pw) < 8: raise Err(400, 'short')
+                        salt, h = setting(c, 'pw').split(':')
+                        if hmac.compare_digest(h, pwhash(pw, salt)): raise Err(400, 'same')
+                        salt = secrets.token_hex(16); put(c, 'pw2', salt + ':' + pwhash(pw, salt))
+                    else: c.execute("delete from settings where k='pw2'")
+                    for t in [t for t, v in SESSIONS.items() if v[1] == 'seller']: del SESSIONS[t]
+                elif p == '/api/admin/product':
                     price, sale, stock = money(d['price']), money(d.get('sale') or 0), money(d['stock'])
                     if sale >= price > 0: raise Err(400, 'sale')
                     c.execute('update products set price=?,sale=?,stock=?,name_uz=?,name_ru=?,desc_uz=?,desc_ru=? where id=?',
                         (price, sale, stock, text(d['name_uz']), text(d['name_ru']), text(d['desc_uz'], 2000), text(d['desc_ru'], 2000), d['id']))
                 elif p == '/api/admin/photo':
                     raw, ext = image(d['data'], 5_000_000)
-                    if not c.execute('select 1 from products where id=?', (d['id'],)).fetchone(): raise Err(400, 'photo')
+                    r = c.execute('select img, photos from products where id=?', (d['id'],)).fetchone()
+                    if not r: raise Err(400, 'photo')
+                    extra = [x for x in (r['photos'] or '').split(',') if x]
+                    add = d.get('add') and r['img']
+                    if add and len(extra) >= 8: raise Err(400, 'full')
                     name = f"{d['id']}-{secrets.token_hex(4)}.{ext}"
                     with open(os.path.join(IMG, name), 'wb') as h: h.write(raw)
-                    c.execute('update products set img=? where id=?', (name, d['id']))
+                    if add: c.execute('update products set photos=? where id=?', (','.join(extra + [name]), d['id']))
+                    else: c.execute('update products set img=? where id=?', (name, d['id']))
                 elif p == '/api/admin/review':
                     raw, ext = image(d['data'], 4_000_000)
                     if len(media()['reviews']) >= MAX_REVIEWS: raise Err(400, 'full')
@@ -789,4 +861,5 @@ init()
 threading.Thread(target=card_worker, daemon=True).start()
 if __name__ == '__main__':
     threading.Thread(target=refresh_bot, daemon=True).start()
+    threading.Thread(target=backup_worker, daemon=True).start()
     ThreadingHTTPServer((os.environ.get('HOST', '127.0.0.1'), int(os.environ.get('PORT', 8080))), H).serve_forever()
