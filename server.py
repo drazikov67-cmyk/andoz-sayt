@@ -513,6 +513,40 @@ def order(d, ip=''):
         notify_order(c, o, '🛒 Yangi buyurtma' if kind == 'shop' else "🤝 Yangi B2B so'rov")
         return view(c, o)
 
+MEDIA_TYPES = {'mp4': 'video/mp4', 'webm': 'video/webm', 'jpg': 'image/jpeg', 'png': 'image/png'}
+MAX_VIDEO, MAX_REVIEWS = 60_000_000, 12
+
+def media_dir():
+    d = os.path.join(os.path.dirname(IMG), 'media')
+    os.makedirs(d, exist_ok=True)
+    return d
+
+def media():
+    """Admin uploads for the home page: one video and up to MAX_REVIEWS review screenshots."""
+    d = media_dir()
+    names = sorted(os.listdir(d), key=lambda n: os.path.getmtime(os.path.join(d, n)))
+    return {'video': next((n for n in reversed(names) if re.fullmatch(r'video-\w+\.(mp4|webm)', n)), None),
+            'reviews': [n for n in names if re.fullmatch(r'review-\w+\.(jpg|png)', n)]}
+
+def save_video(stream, n):
+    d = media_dir()
+    tmp, left, head = os.path.join(d, 'upload.tmp'), n, b''
+    try:
+        with open(tmp, 'wb') as h:
+            while left:
+                part = stream.read(min(left, 65536))
+                if not part: raise Err(400, 'video')
+                if len(head) < 12: head += part[:12]
+                h.write(part); left -= len(part)
+        # MP4 and iPhone MOV share the container; both are served as video/mp4
+        ext = 'mp4' if head[4:8] == b'ftyp' else 'webm' if head[:4] == b'\x1aE\xdf\xa3' else None
+        if not ext: raise Err(400, 'video')
+        old = media()['video']
+        os.replace(tmp, os.path.join(d, f'video-{secrets.token_hex(4)}.{ext}'))
+        if old: os.remove(os.path.join(d, old))
+    finally:
+        if os.path.exists(tmp): os.remove(tmp)
+
 class H(BaseHTTPRequestHandler):
     timeout = 30
     def send(self, code, body, ctype='application/json', headers=()):
@@ -523,12 +557,41 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_media(self, name):
+        f = os.path.join(media_dir(), name)
+        if not os.path.isfile(f): return self.send(404, b'404', 'text/plain')
+        size = os.path.getsize(f)
+        a, b, code = 0, size - 1, 200
+        # iPhone plays video only when the server answers byte ranges
+        r = re.fullmatch(r'bytes=(\d*)-(\d*)', self.headers.get('Range', ''))
+        if r and (r[1] or r[2]):
+            if r[1]: a, b = int(r[1]), min(int(r[2] or size - 1), size - 1)
+            else: a = max(0, size - int(r[2]))
+            if a > b: return self.send(416, b'', 'text/plain', [('Content-Range', f'bytes */{size}')])
+            code = 206
+        self.send_response(code)
+        for k, v in (('Content-Type', MEDIA_TYPES[name.rsplit('.', 1)[1]]), ('Content-Length', str(b - a + 1)), ('Accept-Ranges', 'bytes'),
+                     ('Cache-Control', 'public, max-age=604800'), ('X-Content-Type-Options', 'nosniff'), *([('Content-Range', f'bytes {a}-{b}/{size}')] if code == 206 else [])):
+            self.send_header(k, v)
+        self.end_headers()
+        try:
+            with open(f, 'rb') as h:
+                h.seek(a); left = b - a + 1
+                while left:
+                    part = h.read(min(left, 65536))
+                    if not part: break
+                    self.wfile.write(part); left -= len(part)
+        except (BrokenPipeError, ConnectionResetError): pass
+
     def admin(self):
         t = SimpleCookie(self.headers.get('Cookie', '')).get('s')
         return bool(t) and SESSIONS.get(t.value, 0) > time.time()
 
     def do_GET(self):
         path = self.path.split('?')[0]
+        if path == '/api/media': return self.send(200, media())
+        m = re.fullmatch(r'/media/((?:video|review)-\w+\.(?:mp4|webm|jpg|png))', path)
+        if m: return self.send_media(m[1])
         if path == '/api/products':
             with LOCK, db() as c:
                 expire(c)
@@ -565,6 +628,14 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         try:
+            if self.path == '/api/admin/video':
+                # raw file body; other sites cannot send it (SameSite=Strict cookie)
+                n = int(self.headers.get('Content-Length', 0))
+                if not self.admin(): raise Err(401, 'auth')
+                if not self.headers.get('Content-Type', '').startswith(('video/', 'application/octet-stream')): raise Err(415, 'video')
+                if not 0 < n <= MAX_VIDEO: raise Err(413, 'size')
+                save_video(self.rfile, n)
+                return self.send(200, {'ok': 1})
             # JSON only, so other sites cannot post forms with the admin cookie
             if not self.headers.get('Content-Type', '').startswith('application/json'): raise Err(415, 'type')
             n = int(self.headers.get('Content-Length', 0))
@@ -609,6 +680,14 @@ class H(BaseHTTPRequestHandler):
                     name = f"{d['id']}-{secrets.token_hex(4)}.{ext}"
                     with open(os.path.join(IMG, name), 'wb') as h: h.write(raw)
                     c.execute('update products set img=? where id=?', (name, d['id']))
+                elif p == '/api/admin/review':
+                    raw, ext = image(d['data'], 4_000_000)
+                    if len(media()['reviews']) >= MAX_REVIEWS: raise Err(400, 'full')
+                    with open(os.path.join(media_dir(), f'review-{secrets.token_hex(4)}.{ext}'), 'wb') as h: h.write(raw)
+                elif p == '/api/admin/media-delete':
+                    m = media()
+                    if d.get('name') not in [m['video'], *m['reviews']] or not d.get('name'): raise Err(400, 'photo')
+                    os.remove(os.path.join(media_dir(), d['name']))
                 elif p == '/api/admin/password':
                     FAILS[:] = [t for t in FAILS if t > time.time() - 600]
                     if len(FAILS) >= 10: raise Err(429, 'wait')
