@@ -16,8 +16,10 @@ User=andoz
 Environment=PORT=8300 DATA=/var/lib/andoz
 ExecStart=/usr/bin/python3 /opt/andoz/server.py
 Restart=always
-MemoryMax=150M
-CPUQuota=50%
+MemoryMax=600M
+OOMPolicy=continue
+CPUQuota=80%
+CPUWeight=20
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true

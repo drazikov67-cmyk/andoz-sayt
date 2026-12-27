@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """ANDOZ do'koni: stdlib only. python3 server.py  (PORT env, default 8080)"""
-import base64, hashlib, hmac, json, os, re, secrets, sqlite3, threading, time
+import base64, hashlib, hmac, json, os, re, secrets, sqlite3, subprocess, threading, time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from http.cookies import SimpleCookie
 from urllib.parse import parse_qsl
@@ -514,7 +514,8 @@ def order(d, ip=''):
         return view(c, o)
 
 MEDIA_TYPES = {'mp4': 'video/mp4', 'webm': 'video/webm', 'jpg': 'image/jpeg', 'png': 'image/png'}
-MAX_VIDEO, MAX_REVIEWS = 60_000_000, 12
+MAX_VIDEO, MAX_REVIEWS = 600_000_000, 12
+VIDEO = {'busy': False, 'error': False}
 
 def media_dir():
     d = os.path.join(os.path.dirname(IMG), 'media')
@@ -526,11 +527,35 @@ def media():
     d = media_dir()
     names = sorted(os.listdir(d), key=lambda n: os.path.getmtime(os.path.join(d, n)))
     return {'video': next((n for n in reversed(names) if re.fullmatch(r'video-\w+\.(mp4|webm)', n)), None),
-            'reviews': [n for n in names if re.fullmatch(r'review-\w+\.(jpg|png)', n)]}
+            'reviews': [n for n in names if re.fullmatch(r'review-\w+\.(jpg|png)', n)], **VIDEO}
+
+def shrink_video(src):
+    """Any phone video -> small MP4 (long side up to 1280, first 3 minutes) that every browser plays.
+    Runs at the lowest priority on one thread, so the other services on the server come first."""
+    d = media_dir()
+    out = os.path.join(d, 'shrink.tmp')
+    try:
+        subprocess.run(['nice', '-n', '19', 'ffmpeg', '-loglevel', 'error', '-nostdin', '-y', '-filter_threads', '1', '-threads', '1',
+            # the upload is checked to be MP4/MOV or WebM; never let it open anything but local files
+            '-protocol_whitelist', 'file', '-i', src, '-t', '180', '-map', '0:v:0', '-map', '0:a:0?', '-map_metadata', '-1',
+            '-vf', 'fps=30,scale=1280:1280:force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p',
+            '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '27', '-maxrate', '1600k', '-bufsize', '3200k', '-filter_threads', '1', '-threads', '1',
+            '-c:a', 'aac', '-b:a', '96k', '-ac', '2', '-movflags', '+faststart', '-f', 'mp4', out], check=True, timeout=1800)
+        old = media()['video']
+        os.replace(out, os.path.join(d, f'video-{secrets.token_hex(4)}.mp4'))
+        if old: os.remove(os.path.join(d, old))
+    except Exception as e:
+        VIDEO['error'] = True
+        print('video failed', type(e).__name__, flush=True)
+    finally:
+        VIDEO['busy'] = False
+        for f in (src, out):
+            if os.path.exists(f): os.remove(f)
 
 def save_video(stream, n):
-    d = media_dir()
-    tmp, left, head = os.path.join(d, 'upload.tmp'), n, b''
+    if VIDEO['busy']: raise Err(409, 'busy')
+    VIDEO.update(busy=True, error=False)
+    tmp, left, head, ok = os.path.join(media_dir(), 'upload.tmp'), n, b'', False
     try:
         with open(tmp, 'wb') as h:
             while left:
@@ -538,14 +563,13 @@ def save_video(stream, n):
                 if not part: raise Err(400, 'video')
                 if len(head) < 12: head += part[:12]
                 h.write(part); left -= len(part)
-        # MP4 and iPhone MOV share the container; both are served as video/mp4
-        ext = 'mp4' if head[4:8] == b'ftyp' else 'webm' if head[:4] == b'\x1aE\xdf\xa3' else None
-        if not ext: raise Err(400, 'video')
-        old = media()['video']
-        os.replace(tmp, os.path.join(d, f'video-{secrets.token_hex(4)}.{ext}'))
-        if old: os.remove(os.path.join(d, old))
+        if head[4:8] != b'ftyp' and head[:4] != b'\x1aE\xdf\xa3': raise Err(400, 'video')
+        threading.Thread(target=shrink_video, args=(tmp,), daemon=True).start()
+        ok = True
     finally:
-        if os.path.exists(tmp): os.remove(tmp)
+        if not ok:
+            VIDEO['busy'] = False
+            if os.path.exists(tmp): os.remove(tmp)
 
 class H(BaseHTTPRequestHandler):
     timeout = 30
