@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """ANDOZ do'koni: stdlib only. python3 server.py  (PORT env, default 8080)"""
-import base64, hashlib, hmac, json, os, re, secrets, sqlite3, subprocess, threading, time
+import base64, hashlib, hmac, json, os, queue, re, secrets, sqlite3, subprocess, threading, time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from http.cookies import SimpleCookie
 from urllib.parse import parse_qsl
@@ -46,7 +46,7 @@ def init():
           address text, items text, total int, status text default 'new');
         create table if not exists settings(k text primary key, v text);''')
         have = {r['name'] for r in c.execute('pragma table_info(orders)')}
-        for col, kind in (('token', 'text'), ('deadline', 'int'), ('receipt', 'text'), ('tg', 'text'), ('lang', 'text'), ('track', 'text'), ('loc', 'text')):
+        for col, kind in (('token', 'text'), ('deadline', 'int'), ('receipt', 'text'), ('tg', 'text'), ('lang', 'text'), ('track', 'text'), ('loc', 'text'), ('msg', 'text'), ('src', 'text')):
             if col not in have: c.execute(f'alter table orders add column {col} {kind}')
         for r in SEED:
             c.execute('insert or ignore into products(id,grp,color,name_uz,name_ru,price,free,img,desc_uz,desc_ru) values(?,?,?,?,?,?,?,?,?,?)', r)
@@ -145,7 +145,8 @@ def save_location(c, o, lat, lon):
     if loc == o['loc']: return
     c.execute('update orders set loc=? where id=?', (loc, o['id']))
     c.commit()
-    notify(f"📍 Buyurtma #{o['id']} lokatsiyasi: {o['name']}, {o['phone']}\n{map_link(loc)}")
+    if o['msg']: sync_card(o['id'])
+    else: notify(f"📍 Buyurtma #{o['id']} lokatsiyasi: {o['name']}, {o['phone']}\n{map_link(loc)}")
 
 def location(d):
     with LOCK, db() as c:
@@ -198,18 +199,26 @@ def next_steps(o):
     if o['kind'] == 'shop': return NEXT.get(o['status'], ())
     return () if o['status'] in ('done', 'cancel') else ('done',)
 
+def panel_button():
+    return [{'text': '📊 Panelni ochish', 'url': SITE + '/admin'}]
+
 def buttons(o):
     steps = next_steps(o)
-    if o['status'] in ('done', 'cancel'): return {'inline_keyboard': []}
+    if o['status'] in ('done', 'cancel'): return {'inline_keyboard': [panel_button()]}
     rows = [[{'text': BUTTON[x], 'callback_data': f"s:{o['id']}:{x}"} for x in steps]] if steps else []
     rows.append([{'text': '❌ Bekor qilish', 'callback_data': f"c:{o['id']}"}])
+    rows.append(panel_button())
     return {'inline_keyboard': rows}
 
-def card(o, head=''):
+def card(o):
+    head = ''
+    if o['status'] == 'new':
+        head = '🧾 Chek yuklandi. Bank ilovasida tekshiring.' if o['receipt'] else '🛒 Yangi buyurtma' if o['kind'] == 'shop' else "🤝 Yangi B2B so'rov"
     kind = 'Buyurtma' if o['kind'] == 'shop' else "B2B so'rov"
     msg = (head + '\n' if head else '') + f"{kind} #{o['id']} — {STATUS_UZ.get(o['status'], o['status'])}"
     if o['receipt']: msg += '\n🧾 Chek yuklangan'
     if o['track']: msg += '\n📍 ' + o['track']
+    if o['src']: msg += '\n🔗 Qayerdan: ' + o['src']
     return msg + '\n' + about(o)
 
 def send_photo(token, chat, path, caption, markup):
@@ -219,21 +228,48 @@ def send_photo(token, chat, path, caption, markup):
     with open(path, 'rb') as h:
         body += f'--{mark}\r\nContent-Disposition: form-data; name="photo"; filename="{os.path.basename(path)}"\r\n\r\n'.encode() + h.read()
     body += f'\r\n--{mark}--\r\n'.encode()
-    urlopen(Request(f'{TG_API}/bot{token}/sendPhoto', data=body, headers={'Content-Type': 'multipart/form-data; boundary=' + mark}), timeout=30).read()
+    r = urlopen(Request(f'{TG_API}/bot{token}/sendPhoto', data=body, headers={'Content-Type': 'multipart/form-data; boundary=' + mark}), timeout=30)
+    return json.load(r)['result']
 
-def notify_order(c, o, head):
-    """A new order or receipt, with buttons. The receipt picture goes along when there is one."""
-    token, chat = setting(c, 'tg_token'), setting(c, 'tg_chat')
-    if not token or not chat: return
-    msg, markup = card(o, head), buttons(o)
-    path = os.path.join(REC, o['receipt']) if o['receipt'] else ''
-    def run():
-        if path:
-            try: return send_photo(token, chat, path, msg, markup)
-            except Exception: print('telegram photo failed', flush=True)
-        try: tg(token, 'sendMessage', chat_id=chat, text=msg[:4000], reply_markup=markup)
-        except Err: print('telegram send failed', flush=True)
-    threading.Thread(target=run, daemon=True).start()
+# ---- One message per order in the owner's chat; it is edited, never repeated ----
+CARDS = queue.Queue()   # one worker, so an order's card is always sent before it is edited
+
+def sync_card(oid, create=False):
+    CARDS.put((int(oid), create))
+
+def card_worker():
+    while True:
+        oid, create = CARDS.get()
+        try: draw_card(oid, create)
+        except Exception as e: print('card failed', type(e).__name__, flush=True)
+        finally: CARDS.task_done()
+
+def draw_card(oid, create):
+    with db() as c:
+        o, token, chat = by_id(c, oid), setting(c, 'tg_token'), setting(c, 'tg_chat')
+    if not o or not token or not chat: return
+    where, mid, shown = ((o['msg'] or '') + '::').split(':')[:3]
+    have = where == chat and mid.isdigit()
+    if not have and not create: return
+    receipt, msg, markup = o['receipt'] or '', card(o), buttons(o)
+    if have and shown == receipt:
+        try:
+            if shown: tg(token, 'editMessageCaption', chat_id=chat, message_id=int(mid), caption=msg[:1024], reply_markup=markup)
+            else: tg(token, 'editMessageText', chat_id=chat, message_id=int(mid), text=msg[:4000], reply_markup=markup)
+        except Err: pass   # nothing changed, or the message is too old to edit
+        return
+    # first message, or a receipt arrived: send it (so the owner is alerted), then drop the old one
+    sent, shown = None, ''
+    if receipt:
+        try: sent, shown = send_photo(token, chat, os.path.join(REC, receipt), msg, markup), receipt
+        except Exception: print('telegram photo failed', flush=True)
+    if not sent:
+        try: sent = tg(token, 'sendMessage', chat_id=chat, text=msg[:4000], reply_markup=markup)
+        except Err: return print('telegram send failed', flush=True)
+    with db() as c: c.execute('update orders set msg=? where id=?', (f"{chat}:{sent['message_id']}:{shown}", oid))
+    if have:
+        try: tg(token, 'deleteMessage', chat_id=chat, message_id=int(mid))
+        except Err: pass
 
 def set_status(c, o, s, track=''):
     if s not in ('paid', 'partial', 'sent', 'done', 'cancel') or o['status'] == 'cancel': raise Err(400, 'status')
@@ -247,6 +283,7 @@ def set_status(c, o, s, track=''):
     if track and not track.startswith('https://'): raise Err(400, 'track')
     c.execute('update orders set status=?, deadline=?, track=? where id=?', (s, deadline, track, o['id']))
     c.commit()
+    sync_card(o['id'])
     if s != o['status']: tell(c, c.execute('select * from orders where id=?', (o['id'],)).fetchone(), s)
 
 def by_id(c, oid):
@@ -269,6 +306,10 @@ def pressed(c, token, q):
     o = by_id(c, part[1])
     if not o: return answer('Buyurtma topilmadi', True)
     note, alert, markup = '', False, None
+    if not o['msg'] and mid:
+        c.execute('update orders set msg=? where id=?', (f"{chat}:{mid}:{(o['receipt'] or '') if 'photo' in m else ''}", o['id']))
+        c.commit()
+        o = by_id(c, o['id'])
     if part[0] == 'c' and o['status'] not in ('done', 'cancel'):
         markup = {'inline_keyboard': [[{'text': f"Ha, #{o['id']} bekor qilinsin", 'callback_data': f"x:{o['id']}"}],
                                       [{'text': "Yo'q, qaytish", 'callback_data': f"k:{o['id']}"}]]}
@@ -300,6 +341,7 @@ def owner_message(c, token, cid, m):
         if not o or o['status'] in ('done', 'cancel'): return True
         c.execute('update orders set track=? where id=?', (link[0][:300], o['id']))
         c.commit()
+        sync_card(o['id'])
         o = by_id(c, o['id'])
         if o['status'] == 'sent': tell(c, o, 'sent')
         send_tg(token, cid, f"📍 #{o['id']}: kuryer havolasi saqlandi." + ('' if o['status'] == 'sent' else " \"Yo'lga chiqdi\" bosilganda mijozga boradi."))
@@ -307,11 +349,13 @@ def owner_message(c, token, cid, m):
     if said != LIST and said.split('@')[0] not in ('/buyurtmalar', '/start'): return False
     expire(c)
     c.commit()
-    rows = c.execute("select * from orders where status in ('new','partial','paid','sent') order by id desc limit 15").fetchall()
+    n = dict(c.execute("select status, count(*) from orders where status in ('new','partial','paid','sent') group by status").fetchall())
+    summary = (f"📋 Ochiq buyurtmalar\n🆕 Yangi: {n.get('new', 0) + n.get('partial', 0)}\n"
+               f"💰 To'langan (jo'natish kerak): {n.get('paid', 0)}\n🚚 Yo'lda: {n.get('sent', 0)}")
     def run():
         try:
-            tg(token, 'sendMessage', chat_id=cid, text=f'Ochiq buyurtmalar: {len(rows)} ta' if rows else "Ochiq buyurtma yo'q.", reply_markup=OWNER_KEYS)
-            for o in reversed(rows): tg(token, 'sendMessage', chat_id=cid, text=card(o)[:4000], reply_markup=buttons(o))
+            if said != LIST: tg(token, 'sendMessage', chat_id=cid, text="Buyurtmalar tugmasi pastda.", reply_markup=OWNER_KEYS)
+            tg(token, 'sendMessage', chat_id=cid, text=summary, reply_markup={'inline_keyboard': [panel_button()]})
         except Err: print('telegram send failed', flush=True)
     threading.Thread(target=run, daemon=True).start()
     return True
@@ -413,6 +457,8 @@ def expire(c):
     for o in c.execute("select * from orders where deadline < ? and (status='partial' or (status='new' and receipt is null))", (int(time.time()),)).fetchall():
         stock_back(c, o)
         c.execute("update orders set status='expired' where id=?", (o['id'],))
+        c.commit()
+        sync_card(o['id'])
         tell(c, o, 'expired')
 
 def find(c, oid, token):
@@ -467,9 +513,10 @@ def receipt(d):
         c.execute("update orders set receipt=?, status='new' where id=?", (name, o['id']))
         c.commit()
         tell(c, o, 'receipt')
-        notify_order(c, by_id(c, o['id']), "🧾 Chek yuklandi. Bank ilovasida tekshiring.")
+        sync_card(o['id'], True)
         return view(c, find(c, o['id'], o['token']))
 
+SOURCES = ('Instagram', 'Facebook', 'Telegram', 'TikTok', 'YouTube', 'Google', 'Yandex', 'Boshqa sayt')
 MAX_UNPAID, MAX_HOUR = 2, 5   # per customer: unpaid orders at once; orders per network address per hour
 ORDERS_BY_IP = {}
 
@@ -506,11 +553,13 @@ def order(d, ip=''):
             (now, kind, name, phone, addr, json.dumps(lines, ensure_ascii=False), total, token, now + PAY_TIME if kind == 'shop' else None)).lastrowid
         c.commit()
         ORDERS_BY_IP[ip] = recent + [time.time()]
-        c.execute('update orders set tg=?, lang=? where id=?', (init_data_user(c, d.get('tg')), 'ru' if d.get('lang') == 'ru' else 'uz', n))
+        src = d.get('src') if d.get('src') in SOURCES else "To'g'ridan-to'g'ri"
+        if d.get('tg') and init_data_user(c, d.get('tg')) and d.get('src') not in SOURCES: src = 'Telegram'
+        c.execute('update orders set tg=?, lang=?, src=? where id=?', (init_data_user(c, d.get('tg')), 'ru' if d.get('lang') == 'ru' else 'uz', src, n))
         c.commit()
         o = find(c, n, token)
         tell(c, o, 'new')
-        notify_order(c, o, '🛒 Yangi buyurtma' if kind == 'shop' else "🤝 Yangi B2B so'rov")
+        sync_card(n, True)
         return view(c, o)
 
 MEDIA_TYPES = {'mp4': 'video/mp4', 'webm': 'video/webm', 'jpg': 'image/jpeg', 'png': 'image/png'}
@@ -640,7 +689,7 @@ class H(BaseHTTPRequestHandler):
                 if not setting(c, 'pw'): return self.send(200, {'setup': True})
                 if not self.admin(): return self.send(401, {'error': 'auth'})
                 return self.send(200, {'products': [dict(r) for r in c.execute('select * from products')],
-                    'orders': [dict(r) for r in c.execute('select * from orders order by id desc limit 200')],
+                    'orders': [dict(r) for r in c.execute('select * from orders order by id desc limit 2000')],
                     'card': setting(c, 'card'), 'holder': setting(c, 'holder'),
                     'telegram': setting(c, 'tg_title') if setting(c, 'tg_chat') else None})
         m = re.fullmatch(r'/img/([\w-]+\.(?:jpg|png|webp))', path)
@@ -737,6 +786,7 @@ class H(BaseHTTPRequestHandler):
         except (ValueError, KeyError, TypeError, AttributeError, sqlite3.Error): self.send(400, {'error': 'bad'})
 
 init()
+threading.Thread(target=card_worker, daemon=True).start()
 if __name__ == '__main__':
     threading.Thread(target=refresh_bot, daemon=True).start()
     ThreadingHTTPServer((os.environ.get('HOST', '127.0.0.1'), int(os.environ.get('PORT', 8080))), H).serve_forever()
