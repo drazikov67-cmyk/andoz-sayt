@@ -112,9 +112,23 @@ def send_tg(token, chat, msg, **extra):
         except Err: print('telegram send failed', flush=True)
     threading.Thread(target=run, daemon=True).start()
 
+def owners(c):
+    """Every chat that gets the orders: the connected one plus people added next to it."""
+    return [x for x in dict.fromkeys([setting(c, 'tg_chat'), *setting(c, 'tg_more').split(',')]) if x]
+
 def notify(msg):
-    with db() as c: token, chat = setting(c, 'tg_token'), setting(c, 'tg_chat')
-    if token and chat: send_tg(token, chat, msg)
+    with db() as c: token, chats = setting(c, 'tg_token'), owners(c)
+    for chat in chats if token else []: send_tg(token, chat, msg)
+
+def cards(o):
+    """orders.msg: 'chat:message_id:receipt' for each owner, joined with ';'."""
+    return {p[0]: (p[1], p[2]) for p in ((e + '::').split(':') for e in (o['msg'] or '').split(';')) if p[0]}
+
+def keep_card(oid, chat, mid, shown):
+    with db() as c:
+        have = cards(by_id(c, oid))
+        have[chat] = (str(mid), shown)
+        c.execute('update orders set msg=? where id=?', (';'.join(f'{k}:{v[0]}:{v[1]}' for k, v in have.items()), oid))
 
 CUSTOMER = {'uz': {
         'new': "✅ Buyurtma #{id} qabul qilindi. Jami: {sum} so'm.\n1 soat ichida to'lab, chekni yuklang.",
@@ -213,10 +227,13 @@ def card_worker():
 
 def draw_card(oid, create):
     with db() as c:
-        o, token, chat = by_id(c, oid), setting(c, 'tg_token'), setting(c, 'tg_chat')
-    if not o or not token or not chat: return
-    where, mid, shown = ((o['msg'] or '') + '::').split(':')[:3]
-    have = where == chat and mid.isdigit()
+        o, token, chats = by_id(c, oid), setting(c, 'tg_token'), owners(c)
+    if not o or not token: return
+    for chat in chats: draw_for(o, oid, token, chat, create)
+
+def draw_for(o, oid, token, chat, create):
+    mid, shown = cards(o).get(chat, ('', ''))
+    have = mid.isdigit()
     if not have and not create: return
     receipt, msg, markup = o['receipt'] or '', card(o), buttons(o)
     if have and shown == receipt:
@@ -233,7 +250,7 @@ def draw_card(oid, create):
     if not sent:
         try: sent = tg(token, 'sendMessage', chat_id=chat, text=msg[:4000], reply_markup=markup)
         except Err: return print('telegram send failed', flush=True)
-    with db() as c: c.execute('update orders set msg=? where id=?', (f"{chat}:{sent['message_id']}:{shown}", oid))
+    keep_card(oid, chat, sent['message_id'], shown)
     if have:
         try: tg(token, 'deleteMessage', chat_id=chat, message_id=int(mid))
         except Err: pass
@@ -265,7 +282,7 @@ def pressed(c, token, q):
             try: tg(token, 'answerCallbackQuery', callback_query_id=q.get('id'), text=msg, show_alert=alert)
             except Err: pass
         threading.Thread(target=run, daemon=True).start()
-    if not chat or chat != setting(c, 'tg_chat'): return answer()
+    if not chat or chat not in owners(c): return answer()
     part = str(q.get('data', '')).split(':')
     if len(part) < 2 or not part[1].isdigit(): return answer()
     expire(c)
@@ -273,9 +290,9 @@ def pressed(c, token, q):
     o = by_id(c, part[1])
     if not o: return answer('Buyurtma topilmadi', True)
     note, alert, markup = '', False, None
-    if not o['msg'] and mid:
-        c.execute('update orders set msg=? where id=?', (f"{chat}:{mid}:{(o['receipt'] or '') if 'photo' in m else ''}", o['id']))
+    if chat not in cards(o) and mid:
         c.commit()
+        keep_card(o['id'], chat, mid, (o['receipt'] or '') if 'photo' in m else '')
         o = by_id(c, o['id'])
     if part[0] == 'c' and o['status'] not in ('done', 'cancel'):
         markup = {'inline_keyboard': [[{'text': f"Ha, #{o['id']} bekor qilinsin", 'callback_data': f"x:{o['id']}"}],
@@ -348,7 +365,7 @@ def update(u):
         if u.get('callback_query'): return pressed(c, token, u['callback_query'])
         member, m = u.get('my_chat_member'), u.get('message') or {}
         chat = (member or m).get('chat') or {}
-        if m and str(chat.get('id')) == setting(c, 'tg_chat') and owner_message(c, token, str(chat['id']), m): return
+        if m and str(chat.get('id')) in owners(c) and not str(m.get('text', '')).startswith('/start ') and owner_message(c, token, str(chat['id']), m): return
         if chat.get('type') in ('group', 'supergroup'):
             # only remembered here; the admin has to press the button to use it
             put(c, 'tg_group', str(chat['id'])); put(c, 'tg_group_title', str(chat.get('title', ''))[:80])
@@ -362,6 +379,12 @@ def update(u):
             c.execute("delete from settings where k='tg_code'")
             c.commit()
             return send_tg(token, cid, "✅ Shoxona Hadya sayti ulandi. Buyurtmalar shu yerga keladi.", reply_markup=OWNER_KEYS)
+        add = setting(c, 'tg_add')
+        if add and hmac.compare_digest(arg.encode(), add.encode()):
+            if cid not in owners(c): put(c, 'tg_more', ','.join(filter(None, [setting(c, 'tg_more'), cid])))
+            c.execute("delete from settings where k='tg_add'")
+            c.commit()
+            return send_tg(token, cid, "✅ Siz qo'shildingiz. Yangi buyurtmalar sizga ham keladi.", reply_markup=OWNER_KEYS)
         linked = re.fullmatch(r'o(\d+)_([\w-]+)', arg)
         if linked:
             try: o = find(c, linked[1], linked[2])
@@ -398,6 +421,14 @@ def connect(c, d):
     c.commit()
     hook_up(token, secret)
     tg(token, 'setChatMenuButton', menu_button={'type': 'web_app', 'text': "Do'kon", 'web_app': {'url': SITE}})
+    if d.get('mode') == 'add':
+        if not setting(c, 'tg_title').startswith('shaxsiy'): raise Err(400, 'first')
+        code = secrets.token_hex(8)
+        put(c, 'tg_add', code)
+        return {'link': f'https://t.me/{bot}?start={code}'}
+    if d.get('mode') == 'drop':
+        c.execute("delete from settings where k in ('tg_more','tg_add')")
+        return {'ok': 1}
     if d.get('mode') == 'me':
         if not setting(c, 'tg_title').startswith('shaxsiy'):
             code = secrets.token_hex(8)
@@ -405,6 +436,7 @@ def connect(c, d):
             return {'link': f'https://t.me/{bot}?start={code}'}
     elif setting(c, 'tg_group'):
         put(c, 'tg_chat', setting(c, 'tg_group')); put(c, 'tg_title', setting(c, 'tg_group_title'))
+        c.execute("delete from settings where k in ('tg_more','tg_add')")
     elif setting(c, 'tg_title').startswith('shaxsiy') or not setting(c, 'tg_chat'): raise Err(400, 'nogroup')
     tg(token, 'sendMessage', chat_id=setting(c, 'tg_chat'), text="✅ Shoxona Hadya sayti ulandi. Buyurtmalar shu yerga keladi.")
     return {'ok': 1, 'title': setting(c, 'tg_title')}
@@ -571,7 +603,8 @@ class H(BaseHTTPRequestHandler):
                 if not self.owner(): return self.send(200, {'role': 'seller', 'products': [], 'orders': orders})
                 return self.send(200, {'role': 'owner', 'products': [dict(r) for r in c.execute('select * from products')],
                     'orders': orders, 'card': setting(c, 'card'), 'holder': setting(c, 'holder'), 'delivery': setting(c, 'delivery'), 'seller': bool(setting(c, 'pw2')),
-                    'telegram': setting(c, 'tg_title') if setting(c, 'tg_chat') else None})
+                    'telegram': setting(c, 'tg_title') if setting(c, 'tg_chat') else None,
+                    'more': len([x for x in setting(c, 'tg_more').split(',') if x])})
         m = re.fullmatch(r'/img/([\w-]+\.(?:jpg|png|webp))', path)
         f = os.path.join(IMG, m[1]) if m else {'/': 'index.html', '/admin': 'admin.html'}.get(path)
         if f and not m: f = os.path.join(ROOT, 'static', f)
