@@ -1,29 +1,32 @@
 <!doctype html><html lang="uz"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Shoxona Hadya — premium sovg‘alar va giftbox</title>
 <meta name="description" content="Ota-ona, ustoz va yaqinlaringiz uchun premium sovg‘a to‘plamlari.">
 <style>
-*{box-sizing:border-box}body{margin:0;background:#fbf7f0;color:#2a1033;font:15px/1.5 Manrope,system-ui,sans-serif}
+*{box-sizing:border-box}body{margin:0;background:#f8f4eb;color:#2b1231;font:15px/1.5 Manrope,system-ui,sans-serif}
 a{color:inherit;text-decoration:none}h1,h2,.serif{font-family:'Playfair Display',Georgia,serif;margin:0;line-height:1.2}h1{font-size:30px}h2{font-size:22px}
-.w{max-width:960px;margin:0 auto}header{position:sticky;top:0;z-index:2;background:#2a1033;color:#f3e3bc;padding:10px 16px}
-header .w{display:flex;align-items:center;gap:12px}header img{width:44px;height:44px;border-radius:50%}header .serif{flex:1;font-size:19px;font-weight:700}
-.pill{display:flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid #c9a24b;border-radius:22px;font-weight:700}
-.hero{background:#2a1033;color:#fbf7f0;padding:28px 20px 30px}.hero .w{display:flex;flex-direction:column;gap:14px}.hero h1{color:#f3e3bc;font-size:34px}.hero p{margin:0}
-button,.btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;padding:0 18px;border:1px solid #2a1033;border-radius:26px;background:#2a1033;color:#f3e3bc;font:700 15px Manrope,system-ui,sans-serif;cursor:pointer}
-.gold{background:#c9a24b;border-color:#c9a24b;color:#2a1033}.line{background:transparent;color:#2a1033}button:disabled{opacity:.5;cursor:default}
+.w{max-width:960px;margin:0 auto}header{position:sticky;top:0;z-index:2;background:#2b1231;color:#f3e3bc;padding:6px 16px}
+header .w{display:flex;align-items:center;gap:12px}header img{width:38px;height:38px;border-radius:50%}header .serif{flex:1;font-size:19px;font-weight:700}
+.pill{display:flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid #c6a34a;border-radius:22px;font-weight:700}
+.hero{background:#2b1231;color:#f8f4eb;padding:28px 20px 30px}.hero .w{display:flex;flex-direction:column;gap:14px}.hero h1{color:#f3e3bc;font-size:34px}.hero p{margin:0}
+#cartlink b{margin-left:6px;min-width:22px;height:22px;border-radius:11px;background:#c6a34a;color:#2b1231;font-size:13px;display:inline-flex;align-items:center;justify-content:center}
+.tools{display:flex;gap:8px}.tools input{flex:1;min-width:0}select{min-height:48px;border:1px solid #d9c9a3;border-radius:12px;padding:0 8px;background:#fff;color:#2b1231;font:400 14px Manrope,system-ui,sans-serif}
+.item{display:flex;flex-direction:column;gap:6px;background:#fff;border-radius:14px;padding:8px}.item>a{display:flex;flex-direction:column;gap:6px;flex:1}.item img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px;background:#efe8dc}.item button,.item .btn{min-height:44px;font-size:13px;padding:0 6px}
+button,.btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;padding:0 18px;border:1px solid #2b1231;border-radius:26px;background:#2b1231;color:#f3e3bc;font:700 15px Manrope,system-ui,sans-serif;cursor:pointer}
+.gold{background:#c6a34a;border-color:#c6a34a;color:#2b1231}.line{background:transparent;color:#2b1231}button:disabled{opacity:.5;cursor:default}
 main{max-width:960px;margin:0 auto;padding:16px;display:flex;flex-direction:column;gap:14px}
-.chips{display:flex;gap:6px;overflow-x:auto}.chips button{width:auto;min-height:44px;padding:0 13px;white-space:nowrap;font-size:13px;background:transparent;color:#2a1033;border-color:#d9c9a3}.chips button.on{background:#2a1033;color:#f3e3bc}
-.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}@media(min-width:720px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
-.card{background:#fff;border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:8px}.grid .card{padding:8px 8px 12px}
+.chips{display:flex;gap:6px;overflow-x:auto}.chips button{width:auto;min-height:44px;padding:0 13px;white-space:nowrap;font-size:13px;background:transparent;color:#2b1231;border-color:#d9c9a3}.chips button.on{background:#2b1231;color:#f3e3bc}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}@media(min-width:720px){.grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.card{background:#fff;border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:8px}
 .card img{width:100%;aspect-ratio:1;object-fit:contain;background:#efe8dc;border-radius:10px}
 .price{color:#7a5a12;font-weight:700}s{opacity:.6;font-weight:400}
 .gal{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory}.gal img{flex:0 0 100%;max-height:420px;object-fit:contain;scroll-snap-align:center;background:#efe8dc;border-radius:16px}
-.how{background:#efe3c6;border-radius:18px;padding:20px}
-label{display:flex;flex-direction:column;gap:6px;font-weight:700;font-size:14px}input,textarea{width:100%;min-height:48px;border:1px solid #d9c9a3;border-radius:12px;padding:12px 14px;font:400 16px Manrope,system-ui,sans-serif;background:#fff;color:#2a1033}
-form{display:flex;flex-direction:column;gap:14px}.dark{background:#2a1033;color:#f3e3bc;border-radius:18px;padding:18px;display:flex;flex-direction:column;gap:8px}
+.how{background:#eee3c6;border-radius:18px;padding:20px}
+label{display:flex;flex-direction:column;gap:6px;font-weight:700;font-size:14px}input,textarea{width:100%;min-height:48px;border:1px solid #d9c9a3;border-radius:12px;padding:12px 14px;font:400 16px Manrope,system-ui,sans-serif;background:#fff;color:#2b1231}
+form{display:flex;flex-direction:column;gap:14px}.dark{background:#2b1231;color:#f3e3bc;border-radius:18px;padding:18px;display:flex;flex-direction:column;gap:8px}
 .card.row{flex-direction:row}.num{font-size:22px;font-weight:700;letter-spacing:1px}.row{display:flex;align-items:center;gap:12px}.row>div{flex:1;min-width:0}.row img{width:72px;aspect-ratio:1}
 .q{display:flex;align-items:center;gap:8px}.q button{width:44px;min-height:44px;padding:0}
-.file{border:1px dashed #2a1033;border-radius:14px;background:#fff;padding:14px;text-align:center;cursor:pointer;align-items:center}.file input{display:none}
+.file{border:1px dashed #2b1231;border-radius:14px;background:#fff;padding:14px;text-align:center;cursor:pointer;align-items:center}.file input{display:none}
 #err{color:#a3261c;font-weight:700}
-footer{background:#2a1033;color:#f3e3bc;padding:24px 20px;margin-top:10px}footer a{display:block;padding:6px 0}
+footer{background:#2b1231;color:#f3e3bc;padding:24px 20px;margin-top:10px}footer a{display:block;padding:6px 0}
 </style>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Manrope:wght@400;600;700&display=swap">
 </head><body>
@@ -34,7 +37,7 @@ footer{background:#2a1033;color:#f3e3bc;padding:24px 20px;margin-top:10px}footer
 const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
 const load=(k,d)=>{try{return JSON.parse(localStorage[k])??d}catch(e){return d}},save=(k,v)=>{try{localStorage[k]=JSON.stringify(v)}catch(e){}};
 let tgData='';{const d=new URLSearchParams(location.hash.slice(1)).get('tgWebAppData');try{if(d)sessionStorage.tg=d;tgData=sessionStorage.tg||''}catch(e){tgData=d||''}if(d)history.replaceState(null,'',location.pathname)}
-let P=[],INFO={},cart=load('cart',{}),refs=load('orders',[]),tag='',cur=null,until=0,busy=false;
+let q='',order='',P=[],INFO={},cart=load('cart',{}),refs=load('orders',[]),tag='',cur=null,until=0,busy=false;
 const src=(()=>{const q=new URLSearchParams(location.search),v=(q.get('utm_source')||'')+' '+document.referrer+' '+navigator.userAgent;const s=/instagram/i.test(v)?'Instagram':/facebook|FBAN|FBAV/i.test(v)?'Facebook':/telegram|t\.me/i.test(v)?'Telegram':/google/i.test(v)?'Google':'';if(s)save('src',s);return load('src','')})();
 const by=id=>P.find(p=>p.id===id),price=p=>p.sale||p.price,sum=n=>n.toLocaleString('ru-RU')+" so'm";
 const tagPrice=p=>!p.price?'Narxi tez orada':(p.sale?`<s>${sum(p.price)}</s> `:'')+sum(price(p));
@@ -44,12 +47,18 @@ const count=()=>Object.values(cart).reduce((a,b)=>a+b,0);
 function clean(){for(const id in cart){const p=by(id);if(!p||!can(p))delete cart[id];else cart[id]=Math.min(cart[id],p.stock)}save('cart',cart)}
 function qty(id,d){const p=by(id),n=Math.min(Math.max((cart[id]||0)+d,0),p.stock);n?cart[id]=n:delete cart[id];save('cart',cart);keep(render)}
 function keep(fn){const f=$('f'),v=f?Object.fromEntries(new FormData(f)):null;fn();const g=$('f');if(v&&g)for(const k in v)if(g[k]&&g[k].type!=='file')g[k].value=v[k]}
-function add(id){if(!cart[id])qty(id,1);location.hash='cart'}
+function add(id){const home=!location.hash||location.hash==='#';if(!cart[id]){const y=scrollY;qty(id,1);scrollTo(0,y);if(home)return}location.hash='cart'}
 function pick(t){tag=t;render()}
-function home(){const list=P.filter(p=>!tag||String(p.tags||'').split(',').includes(tag));
+const item=p=>`<div class="item"><a href="#p-${p.id}">${pic(p)}<b>${esc(p.name_uz)}</b><span class="price">${tagPrice(p)}</span></a>${can(p)?`<button class="gold" onclick="add('${p.id}')">${cart[p.id]?'Savatda ✓':'Savatga qo‘shish'}</button>`:`<a class="btn line" href="#p-${p.id}">Batafsil</a>`}</div>`;
+function found(){const n=q.trim().toLowerCase().replace(/[‘’`ʻ]/g,"'");
+ const list=P.filter(p=>(!tag||String(p.tags||'').split(',').includes(tag))&&(!n||p.name_uz.toLowerCase().replace(/[‘’`ʻ]/g,"'").includes(n)));
+ if(order)list.sort((a,b)=>(price(a)-price(b))*(order==='up'?1:-1));
+ return list.length?list.map(item).join(''):'<p>Hech narsa topilmadi.</p>'}
+function home(){
  return`<div class="hero"><div class="w"><h1>Qadrli insonlarga munosib hadyalar</h1><p>Ota-ona, ustoz va yaqinlaringiz uchun premium sovg‘a to‘plamlari.</p><button class="gold" onclick="$('kat').scrollIntoView({behavior:'smooth'})">Sovg‘a tanlash</button></div></div>
-<main id="kat"><div class="chips">${[['','Hammasi'],['ota','Ota-onaga'],['ustoz','Ustozga'],['yaqin','Yaqinlarga']].map(([k,n])=>`<button class="${tag===k?'on':''}" onclick="pick('${k}')">${n}</button>`).join('')}</div>
-<div class="grid">${list.map(p=>`<a class="card" href="#p-${p.id}">${pic(p)}<b>${esc(p.name_uz)}</b><span class="price">${tagPrice(p)}</span></a>`).join('')}</div>
+<main id="kat"><div class="tools"><input type="search" aria-label="Qidirish" placeholder="Sovg‘a qidirish" value="${esc(q)}" oninput="q=this.value;$('grid').innerHTML=found()"><select aria-label="Saralash" onchange="order=this.value;$('grid').innerHTML=found()">${[['','Saralash'],['up','Arzoni oldin'],['down','Qimmati oldin']].map(([k,n])=>`<option value="${k}" ${order===k?'selected':''}>${n}</option>`).join('')}</select></div>
+<div class="chips">${[['','Hammasi'],['ota','Ota-onaga'],['ustoz','Ustozga'],['yaqin','Yaqinlarga']].map(([k,n])=>`<button class="${tag===k?'on':''}" onclick="pick('${k}')">${n}</button>`).join('')}</div>
+<div class="grid" id="grid">${found()}</div>
 <div class="how"><h2>Buyurtma oson</h2><div>1. Sovg‘ani savatga qo‘shing<br>2. Ism, telefon va manzilni yozing<br>3. Kartaga to‘lab, chekni yuklang</div></div>
 ${refs.length?`<a class="btn line" href="#o-${refs[0].id}-${refs[0].t}">Buyurtmamni ko‘rish</a>`:''}</main>`}
 function product(p){const extra=String(p.photos||'').split(',').filter(Boolean),inside=String(p.inside||'').split('\n').filter(x=>x.trim());
@@ -57,7 +66,7 @@ function product(p){const extra=String(p.photos||'').split(',').filter(Boolean),
 <h1>${esc(p.name_uz)}</h1><div class="price" style="font-size:22px">${tagPrice(p)}</div><div style="white-space:pre-line">${esc(p.desc_uz)}</div>
 ${inside.length?`<div class="card"><b>To‘plam ichida</b><div>${inside.map(x=>'• '+esc(x)).join('<br>')}</div></div>`:''}
 ${INFO.delivery?`<div class="card"><b>Yetkazib berish</b><div style="white-space:pre-line">${esc(INFO.delivery)}</div></div>`:''}
-<button onclick="add('${p.id}')" ${can(p)?'':'disabled'}>${can(p)?'Savatga qo‘shish':p.price?'Hozircha tugagan':'Tez orada sotuvda'}</button>
+${can(p)?'<div>✓ Mavjud</div>':''}<button class="gold" onclick="add('${p.id}')" ${can(p)?'':'disabled'}>${can(p)?'Savatga qo‘shish':p.price?'Hozircha tugagan':'Tez orada sotuvda'}</button>
 <a class="btn line" href="https://t.me/Uzbpaket">Telegramda savol berish</a></main>`}
 function cartPage(){const ids=Object.keys(cart).filter(by);
  if(!ids.length)return`<main><h1>Savat</h1><p>Savat bo‘sh.</p><a class="btn" href="#">Sovg‘a tanlash</a></main>`;
@@ -95,7 +104,7 @@ async function loadOrder(id,t){try{const r=await fetch(`/api/order?id=${id}&t=${
 setInterval(()=>{const c=$('clock');if(c)c.textContent=clock()},1000);
 setInterval(()=>{if(cur&&location.hash.startsWith('#o-')&&!document.hidden&&!document.querySelector('input[type=file]:focus'))loadOrder(cur.id,cur.t)},30000);
 function render(){const h=location.hash,o=h.match(/^#o-(\d+)-([\w-]+)$/),p=h.startsWith('#p-')&&by(h.slice(3));
- $('cartlink').textContent=count()?'Savat · '+count():'Savat';
+ $('cartlink').innerHTML=count()?`Savat <b>${count()}</b>`:'Savat';
  $('m').innerHTML=o?orderPage():p?product(p):h==='#cart'?cartPage():home()}
 async function refresh(){[P,INFO]=await Promise.all([fetch('/api/products').then(r=>r.json()),fetch('/api/info').then(r=>r.json())])}
 function route(){const o=location.hash.match(/^#o-(\d+)-([\w-]+)$/);if(o&&(!cur||cur.id!==+o[1])){cur=null;loadOrder(+o[1],o[2])}render();scrollTo(0,0)}
