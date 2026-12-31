@@ -13,7 +13,7 @@ Description=Shoxona Hadya shop
 After=network.target
 [Service]
 User=shoxona
-Environment=SITE=https://shoxonahadya.uz
+Environment=SITE=https://shoxona.andozcoffee.uz
 Environment=PORT=8400 DATA=/var/lib/shoxona
 ExecStart=/usr/bin/python3 /opt/shoxona/server.py
 Restart=always
