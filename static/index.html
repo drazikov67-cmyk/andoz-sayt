@@ -29,7 +29,7 @@ footer{background:#2a1033;color:#f3e3bc;padding:24px 20px;margin-top:10px}footer
 </head><body>
 <header><div class="w"><a href="#"><img src="/img/logo.jpg" alt="Shoxona Hadya"></a><a href="#" class="serif">Shoxona Hadya</a><a class="pill" href="#cart" id="cartlink">Savat</a></div></header>
 <div id="m"></div>
-<footer><div class="w"><div class="serif" style="font-size:18px">Shoxona Hadya</div><a href="tel:+998999982442">📞 +998 99 998 24 42</a><a href="https://t.me/Shoxonahadya">Telegram: @Shoxonahadya</a><a href="https://instagram.com/shoxona.hadya">Instagram: @shoxona.hadya</a></div></footer>
+<footer><div class="w"><div class="serif" style="font-size:18px">Shoxona Hadya</div><a href="tel:+998999982442">📞 +998 99 998 24 42</a><a href="https://t.me/Uzbpaket">Telegram: @Uzbpaket</a><a href="https://instagram.com/shoxona.hadya">Instagram: @shoxona.hadya</a></div></footer>
 <script>
 const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
 const load=(k,d)=>{try{return JSON.parse(localStorage[k])??d}catch(e){return d}},save=(k,v)=>{try{localStorage[k]=JSON.stringify(v)}catch(e){}};
@@ -58,7 +58,7 @@ function product(p){const extra=String(p.photos||'').split(',').filter(Boolean),
 ${inside.length?`<div class="card"><b>To‘plam ichida</b><div>${inside.map(x=>'• '+esc(x)).join('<br>')}</div></div>`:''}
 ${INFO.delivery?`<div class="card"><b>Yetkazib berish</b><div style="white-space:pre-line">${esc(INFO.delivery)}</div></div>`:''}
 <button onclick="add('${p.id}')" ${can(p)?'':'disabled'}>${can(p)?'Savatga qo‘shish':p.price?'Hozircha tugagan':'Tez orada sotuvda'}</button>
-<a class="btn line" href="https://t.me/Shoxonahadya">Telegramda savol berish</a></main>`}
+<a class="btn line" href="https://t.me/Uzbpaket">Telegramda savol berish</a></main>`}
 function cartPage(){const ids=Object.keys(cart).filter(by);
  if(!ids.length)return`<main><h1>Savat</h1><p>Savat bo‘sh.</p><a class="btn" href="#">Sovg‘a tanlash</a></main>`;
  const total=ids.reduce((a,id)=>a+price(by(id))*cart[id],0);
