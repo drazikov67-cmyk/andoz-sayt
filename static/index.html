@@ -1,0 +1,104 @@
+<!doctype html><html lang="uz"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Shoxona Hadya — premium sovg‘alar va giftbox</title>
+<meta name="description" content="Ota-ona, ustoz va yaqinlaringiz uchun premium sovg‘a to‘plamlari.">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#fbf7f0;color:#2a1033;font:15px/1.5 Manrope,system-ui,sans-serif}
+a{color:inherit;text-decoration:none}h1,h2,.serif{font-family:'Playfair Display',Georgia,serif;margin:0;line-height:1.2}h1{font-size:30px}h2{font-size:22px}
+.w{max-width:960px;margin:0 auto}header{position:sticky;top:0;z-index:2;background:#2a1033;color:#f3e3bc;padding:10px 16px}
+header .w{display:flex;align-items:center;gap:12px}header img{width:44px;height:44px;border-radius:50%}header .serif{flex:1;font-size:19px;font-weight:700}
+.pill{display:flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid #c9a24b;border-radius:22px;font-weight:700}
+.hero{background:#2a1033;color:#fbf7f0;padding:28px 20px 30px}.hero .w{display:flex;flex-direction:column;gap:14px}.hero h1{color:#f3e3bc;font-size:34px}.hero p{margin:0}
+button,.btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;padding:0 18px;border:1px solid #2a1033;border-radius:26px;background:#2a1033;color:#f3e3bc;font:700 15px Manrope,system-ui,sans-serif;cursor:pointer}
+.gold{background:#c9a24b;border-color:#c9a24b;color:#2a1033}.line{background:transparent;color:#2a1033}button:disabled{opacity:.5;cursor:default}
+main{max-width:960px;margin:0 auto;padding:16px;display:flex;flex-direction:column;gap:14px}
+.chips{display:flex;gap:6px;overflow-x:auto}.chips button{width:auto;min-height:44px;padding:0 13px;white-space:nowrap;font-size:13px;background:transparent;color:#2a1033;border-color:#d9c9a3}.chips button.on{background:#2a1033;color:#f3e3bc}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}@media(min-width:720px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.card{background:#fff;border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:8px}.grid .card{padding:8px 8px 12px}
+.card img{width:100%;aspect-ratio:1;object-fit:contain;background:#efe8dc;border-radius:10px}
+.price{color:#7a5a12;font-weight:700}s{opacity:.6;font-weight:400}
+.gal{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory}.gal img{flex:0 0 100%;max-height:420px;object-fit:contain;scroll-snap-align:center;background:#efe8dc;border-radius:16px}
+.how{background:#efe3c6;border-radius:18px;padding:20px}
+label{display:flex;flex-direction:column;gap:6px;font-weight:700;font-size:14px}input,textarea{width:100%;min-height:48px;border:1px solid #d9c9a3;border-radius:12px;padding:12px 14px;font:400 16px Manrope,system-ui,sans-serif;background:#fff;color:#2a1033}
+form{display:flex;flex-direction:column;gap:14px}.dark{background:#2a1033;color:#f3e3bc;border-radius:18px;padding:18px;display:flex;flex-direction:column;gap:8px}
+.card.row{flex-direction:row}.num{font-size:22px;font-weight:700;letter-spacing:1px}.row{display:flex;align-items:center;gap:12px}.row>div{flex:1;min-width:0}.row img{width:72px;aspect-ratio:1}
+.q{display:flex;align-items:center;gap:8px}.q button{width:44px;min-height:44px;padding:0}
+.file{border:1px dashed #2a1033;border-radius:14px;background:#fff;padding:14px;text-align:center;cursor:pointer;align-items:center}.file input{display:none}
+#err{color:#a3261c;font-weight:700}
+footer{background:#2a1033;color:#f3e3bc;padding:24px 20px;margin-top:10px}footer a{display:block;padding:6px 0}
+</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Manrope:wght@400;600;700&display=swap">
+</head><body>
+<header><div class="w"><a href="#"><img src="/img/logo.jpg" alt="Shoxona Hadya"></a><a href="#" class="serif">Shoxona Hadya</a><a class="pill" href="#cart" id="cartlink">Savat</a></div></header>
+<div id="m"></div>
+<footer><div class="w"><div class="serif" style="font-size:18px">Shoxona Hadya</div><a href="tel:+998999982442">📞 +998 99 998 24 42</a><a href="https://t.me/Shoxonahadya">Telegram: @Shoxonahadya</a><a href="https://instagram.com/shoxona.hadya">Instagram: @shoxona.hadya</a></div></footer>
+<script>
+const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
+const load=(k,d)=>{try{return JSON.parse(localStorage[k])??d}catch(e){return d}},save=(k,v)=>{try{localStorage[k]=JSON.stringify(v)}catch(e){}};
+let tgData='';{const d=new URLSearchParams(location.hash.slice(1)).get('tgWebAppData');try{if(d)sessionStorage.tg=d;tgData=sessionStorage.tg||''}catch(e){tgData=d||''}if(d)history.replaceState(null,'',location.pathname)}
+let P=[],INFO={},cart=load('cart',{}),refs=load('orders',[]),tag='',cur=null,until=0,busy=false;
+const src=(()=>{const q=new URLSearchParams(location.search),v=(q.get('utm_source')||'')+' '+document.referrer+' '+navigator.userAgent;const s=/instagram/i.test(v)?'Instagram':/facebook|FBAN|FBAV/i.test(v)?'Facebook':/telegram|t\.me/i.test(v)?'Telegram':/google/i.test(v)?'Google':'';if(s)save('src',s);return load('src','')})();
+const by=id=>P.find(p=>p.id===id),price=p=>p.sale||p.price,sum=n=>n.toLocaleString('ru-RU')+" so'm";
+const tagPrice=p=>!p.price?'Narxi tez orada':(p.sale?`<s>${sum(p.price)}</s> `:'')+sum(price(p));
+const pic=p=>p.img?`<img src="/img/${esc(p.img)}" alt="${esc(p.name_uz)}">`:'';
+const can=p=>p.price>0&&p.stock>0;
+const count=()=>Object.values(cart).reduce((a,b)=>a+b,0);
+function clean(){for(const id in cart){const p=by(id);if(!p||!can(p))delete cart[id];else cart[id]=Math.min(cart[id],p.stock)}save('cart',cart)}
+function qty(id,d){const p=by(id),n=Math.min(Math.max((cart[id]||0)+d,0),p.stock);n?cart[id]=n:delete cart[id];save('cart',cart);keep(render)}
+function keep(fn){const f=$('f'),v=f?Object.fromEntries(new FormData(f)):null;fn();const g=$('f');if(v&&g)for(const k in v)if(g[k]&&g[k].type!=='file')g[k].value=v[k]}
+function add(id){if(!cart[id])qty(id,1);location.hash='cart'}
+function pick(t){tag=t;render()}
+function home(){const list=P.filter(p=>!tag||String(p.tags||'').split(',').includes(tag));
+ return`<div class="hero"><div class="w"><h1>Qadrli insonlarga munosib hadyalar</h1><p>Ota-ona, ustoz va yaqinlaringiz uchun premium sovg‘a to‘plamlari.</p><button class="gold" onclick="$('kat').scrollIntoView({behavior:'smooth'})">Sovg‘a tanlash</button></div></div>
+<main id="kat"><div class="chips">${[['','Hammasi'],['ota','Ota-onaga'],['ustoz','Ustozga'],['yaqin','Yaqinlarga']].map(([k,n])=>`<button class="${tag===k?'on':''}" onclick="pick('${k}')">${n}</button>`).join('')}</div>
+<div class="grid">${list.map(p=>`<a class="card" href="#p-${p.id}">${pic(p)}<b>${esc(p.name_uz)}</b><span class="price">${tagPrice(p)}</span></a>`).join('')}</div>
+<div class="how"><h2>Buyurtma oson</h2><div>1. Sovg‘ani savatga qo‘shing<br>2. Ism, telefon va manzilni yozing<br>3. Kartaga to‘lab, chekni yuklang</div></div>
+${refs.length?`<a class="btn line" href="#o-${refs[0].id}-${refs[0].t}">Buyurtmamni ko‘rish</a>`:''}</main>`}
+function product(p){const extra=String(p.photos||'').split(',').filter(Boolean),inside=String(p.inside||'').split('\n').filter(x=>x.trim());
+ return`<main><a href="#">← Orqaga</a><div class="gal">${[p.img,...extra].filter(Boolean).map(f=>`<img src="/img/${esc(f)}" alt="${esc(p.name_uz)}">`).join('')}</div>
+<h1>${esc(p.name_uz)}</h1><div class="price" style="font-size:22px">${tagPrice(p)}</div><div style="white-space:pre-line">${esc(p.desc_uz)}</div>
+${inside.length?`<div class="card"><b>To‘plam ichida</b><div>${inside.map(x=>'• '+esc(x)).join('<br>')}</div></div>`:''}
+${INFO.delivery?`<div class="card"><b>Yetkazib berish</b><div style="white-space:pre-line">${esc(INFO.delivery)}</div></div>`:''}
+<button onclick="add('${p.id}')" ${can(p)?'':'disabled'}>${can(p)?'Savatga qo‘shish':p.price?'Hozircha tugagan':'Tez orada sotuvda'}</button>
+<a class="btn line" href="https://t.me/Shoxonahadya">Telegramda savol berish</a></main>`}
+function cartPage(){const ids=Object.keys(cart).filter(by);
+ if(!ids.length)return`<main><h1>Savat</h1><p>Savat bo‘sh.</p><a class="btn" href="#">Sovg‘a tanlash</a></main>`;
+ const total=ids.reduce((a,id)=>a+price(by(id))*cart[id],0);
+ return`<main><a href="#">← Xaridni davom ettirish</a><h1>Savat</h1>${ids.map(id=>{const p=by(id);return`<div class="card row">${pic(p)}<div><b>${esc(p.name_uz)}</b><div>${sum(price(p)*cart[id])}</div><div class="q"><button class="line" aria-label="Kamaytirish" onclick="qty('${id}',-1)">−</button><b>${cart[id]}</b><button class="line" aria-label="Ko‘paytirish" onclick="qty('${id}',1)">+</button></div></div></div>`}).join('')}
+<form id="f" onsubmit="send(event)"><label>Ismingiz<input name="name" required maxlength="80"></label><label>Telefon<input name="phone" type="tel" placeholder="+998" required></label><label>Manzil<input name="address" required maxlength="400"></label><label>Tabrik so‘zi (ixtiyoriy)<textarea name="wish" rows="3" maxlength="300" placeholder="Sovg‘aga qo‘shib yoziladi"></textarea></label>
+${INFO.delivery?`<div class="card" style="white-space:pre-line">${esc(INFO.delivery)}</div>`:''}
+${payBox(total)}
+${INFO.card?`<label class="file"><span id="fname">Chek rasmini yuklash</span><input name="chek" type="file" accept="image/*" onchange="$('fname').textContent='✓ Chek tanlandi'"></label>`:''}
+<div id="err" role="alert"></div><button class="gold">Buyurtma berish</button><div style="text-align:center;font-size:13px">To‘lov tasdiqlangach sovg‘a yo‘lga chiqadi.</div></form></main>`}
+const payBox=total=>INFO.card?`<div class="dark"><b>Kartaga o‘tkazing</b><div class="num">${esc(INFO.card)}</div><div>${esc(INFO.holder)} · Jami: ${sum(total)}</div><button type="button" class="gold" onclick="copyCard(this)">Karta raqamini nusxalash</button><div>To‘lov uchun 1 soat vaqtingiz bor.</div></div>`:`<div class="dark"><b>Jami: ${sum(total)}</b><div>To‘lov bo‘yicha siz bilan bog‘lanamiz.</div></div>`;
+function copyCard(b){const v=INFO.card.replace(/\s/g,''),ok=()=>b.textContent='Nusxalandi ✓';const old=()=>{const i=document.createElement('textarea');i.value=v;document.body.append(i);i.select();document.execCommand('copy')&&ok();i.remove()};navigator.clipboard?navigator.clipboard.writeText(v).then(ok,old):old()}
+const shrink=file=>new Promise((ok,no)=>{const i=new Image(),u=URL.createObjectURL(file);i.onerror=no;i.onload=()=>{const k=Math.min(1,1600/Math.max(i.width,i.height)),c=document.createElement('canvas');c.width=i.width*k;c.height=i.height*k;const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(i,0,0,c.width,c.height);URL.revokeObjectURL(u);ok(c.toDataURL('image/jpeg',.82).split(',')[1])};i.src=u});
+const post=(u,d)=>fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)});
+async function sendReceipt(o,file){const r=await post('/api/receipt',{id:o.id,t:o.t,data:await shrink(file)});if(!r.ok)throw 0;return r.json()}
+async function send(e){e.preventDefault();if(busy)return;busy=true;const f=e.target,b=f.querySelector('button.gold:not([type])'),d=Object.fromEntries(new FormData(f)),file=f.chek&&f.chek.files[0];delete d.chek;b.disabled=true;
+ try{const r=await post('/api/order',{...d,items:cart,tg:tgData,src}),j=await r.json();
+  if(!r.ok){if(j.error==='stock'){await refresh();clean()}$('err').textContent=j.error==='stock'?'Omborda yetarli emas. Qolgani: '+j.left:j.error==='fields'?'Ism, telefon va manzilni to‘g‘ri yozing.':j.error==='many'?'Sizda to‘lanmagan buyurtma bor. Qo‘ng‘iroq qiling: +998 99 998 24 42':'Xatolik. Qayta urinib ko‘ring.';return}
+  cart={};save('cart',cart);refs=[{id:j.id,t:j.t},...refs].slice(0,20);save('orders',refs);cur=j;
+  if(file)try{cur=await sendReceipt(j,file)}catch(e){}
+  until=Date.now()+cur.left*1000;await refresh();location.hash=`o-${j.id}-${j.t}`}
+ catch(e){$('err').textContent='Internet bilan muammo. Qayta urinib ko‘ring.'}finally{busy=false;b.disabled=false}}
+async function upload(el){const file=el.files[0];if(!file)return;$('fname').textContent='Yuklanmoqda…';try{cur=await sendReceipt(cur,file);render()}catch(e){$('fname').textContent='Yuklanmadi. Qayta tanlang';el.value=''}}
+const STATUS={partial:'To‘lov chala. Qolganini o‘tkazib, chekni yuklang (24 soat ichida).',paid:'To‘lov tasdiqlandi ✓ Sovg‘a yo‘lga chiqadi.',sent:'Sovg‘a yo‘lda ✓',done:'Yetkazildi ✓ Rahmat!',cancel:'Buyurtma bekor qilingan.',expired:'To‘lov muddati tugadi, bron bekor qilindi. Pul o‘tkazgan bo‘lsangiz, qo‘ng‘iroq qiling.'};
+const clock=()=>{const s=Math.max(0,Math.round((until-Date.now())/1000)),p=n=>String(n).padStart(2,'0');return`${p(Math.floor(s/60))}:${p(s%60)}`};
+function orderPage(){const o=cur;if(!o)return'<main><p>Yuklanmoqda…</p></main>';
+ const pay=o.status==='partial'||(o.status==='new'&&!o.receipt);
+ return`<main><a href="#">← Bosh sahifa</a><h1>Buyurtma #${o.id}</h1><div class="card">${o.items.map(l=>`<div>${esc(l.name)} × ${l.qty}</div>`).join('')}<b>Jami: ${sum(o.total)}</b></div>
+<div class="how">${o.status==='new'?(o.receipt?'Chek qabul qilindi ✓ To‘lov tekshirilmoqda.':'Buyurtma qabul qilindi ✓ Endi to‘lovni qiling va chekni yuklang.'):STATUS[o.status]||''}</div>
+${pay?payBox(o.total)+(o.status==='new'&&INFO.card?`<div>Qolgan vaqt: <b id="clock">${clock()}</b></div>`:'')+`<label class="file"><span id="fname">Chek rasmini yuklash</span><input type="file" accept="image/*" onchange="upload(this)"></label>`:''}
+${o.track&&/^https:\/\//.test(o.track)?`<a class="btn" href="${esc(o.track)}">Kuryerni kuzatish</a>`:''}
+${o.bot&&!o.linked?`<a class="btn line" href="https://t.me/${esc(o.bot)}?start=o${o.id}_${o.t}">Telegramda kuzatib borish</a>`:''}
+<a class="btn line" href="tel:+998999982442">📞 Qo‘ng‘iroq qilish</a></main>`}
+async function loadOrder(id,t){try{const r=await fetch(`/api/order?id=${id}&t=${encodeURIComponent(t)}`);if(!r.ok){location.hash='';return}cur=await r.json();until=Date.now()+cur.left*1000;render()}catch(e){}}
+setInterval(()=>{const c=$('clock');if(c)c.textContent=clock()},1000);
+setInterval(()=>{if(cur&&location.hash.startsWith('#o-')&&!document.hidden&&!document.querySelector('input[type=file]:focus'))loadOrder(cur.id,cur.t)},30000);
+function render(){const h=location.hash,o=h.match(/^#o-(\d+)-([\w-]+)$/),p=h.startsWith('#p-')&&by(h.slice(3));
+ $('cartlink').textContent=count()?'Savat · '+count():'Savat';
+ $('m').innerHTML=o?orderPage():p?product(p):h==='#cart'?cartPage():home()}
+async function refresh(){[P,INFO]=await Promise.all([fetch('/api/products').then(r=>r.json()),fetch('/api/info').then(r=>r.json())])}
+function route(){const o=location.hash.match(/^#o-(\d+)-([\w-]+)$/);if(o&&(!cur||cur.id!==+o[1])){cur=null;loadOrder(+o[1],o[2])}render();scrollTo(0,0)}
+addEventListener('hashchange',route);
+refresh().then(()=>{clean();route()}).catch(()=>$('m').innerHTML='<main><p>Sayt yuklanmadi. Sahifani yangilang.</p></main>');
+</script></body></html>
