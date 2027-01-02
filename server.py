@@ -49,7 +49,7 @@ def init():
         for col, kind in (('token', 'text'), ('deadline', 'int'), ('receipt', 'text'), ('tg', 'text'), ('lang', 'text'), ('track', 'text'), ('loc', 'text'), ('msg', 'text'), ('src', 'text'), ('note', 'text')):
             if col not in have: c.execute(f'alter table orders add column {col} {kind}')
         cols = {r['name'] for r in c.execute('pragma table_info(products)')}
-        for col, kind in (('hidden', 'int default 0'), ('photos', "text default ''")):
+        for col, kind in (('hidden', 'int default 0'), ('photos', "text default ''"), ('pos', 'int default 999')):
             if col not in cols: c.execute(f'alter table products add column {col} {kind}')
         for r in SEED:
             c.execute('insert or ignore into products(id,grp,color,name_uz,name_ru,price,free,img,desc_uz,desc_ru) values(?,?,?,?,?,?,?,?,?,?)', r)
@@ -699,7 +699,7 @@ class H(BaseHTTPRequestHandler):
         if path == '/api/products':
             with LOCK, db() as c:
                 expire(c)
-                return self.send(200, [dict(r) for r in c.execute('select * from products where not ifnull(hidden,0)')])
+                return self.send(200, [dict(r) for r in c.execute('select * from products where not ifnull(hidden,0) order by pos, rowid')])
         if path == '/api/order':
             q = dict(parse_qsl(self.path.partition('?')[2]))
             try:
@@ -721,7 +721,7 @@ class H(BaseHTTPRequestHandler):
                 if not self.admin(): return self.send(401, {'error': 'auth'})
                 orders = [{k: r[k] for k in r.keys() if k not in ('token', 'msg')} for r in c.execute('select * from orders order by id desc limit 2000')]
                 if not self.owner(): return self.send(200, {'role': 'seller', 'products': [], 'orders': orders})
-                return self.send(200, {'role': 'owner', 'products': [dict(r) for r in c.execute('select * from products')],
+                return self.send(200, {'role': 'owner', 'products': [dict(r) for r in c.execute('select * from products order by pos, rowid')],
                     'orders': orders, 'card': setting(c, 'card'), 'holder': setting(c, 'holder'), 'seller': bool(setting(c, 'pw2')),
                     'telegram': setting(c, 'tg_title') if setting(c, 'tg_chat') else None})
         m = re.fullmatch(r'/img/([\w-]+\.(?:jpg|png|webp))', path)
@@ -787,6 +787,8 @@ class H(BaseHTTPRequestHandler):
                         (pid, pid, '', name, text(d.get('name_ru')) or name, price, stock, 1 if d.get('free') else 0, '', text(d.get('desc_uz'), 2000), text(d.get('desc_ru'), 2000) or text(d.get('desc_uz'), 2000)))
                     c.commit()
                     return self.send(200, {'ok': 1, 'id': pid})
+                elif p == '/api/admin/sort':
+                    for n, i in enumerate(d['ids']): c.execute('update products set pos=? where id=?', (n, str(i)))
                 elif p == '/api/admin/hide':
                     c.execute('update products set hidden=? where id=?', (1 if d.get('hidden') else 0, d['id']))
                 elif p == '/api/admin/photo-delete':
