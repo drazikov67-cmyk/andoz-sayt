@@ -574,7 +574,7 @@ def order(d, ip=''):
                 if q > p['stock']: raise Err(409, 'stock', id=pid, left=p['stock'])
                 price = p['sale'] or p['price']
                 c.execute('update products set stock=stock-? where id=?', (q, pid))
-                lines.append({'id': pid, 'name': p['name_uz'] + (f" ({p['color']})" if p['color'] else ''), 'qty': q, 'price': price, **({'gift': 10 * q} if p['grp'] == 'portable' else {})})
+                lines.append({'id': pid, 'name': p['name_uz'] + (f" ({p['color']})" if p['color'] else ''), 'qty': q, 'price': price})
                 total += q * price
         now, token = int(time.time()), secrets.token_urlsafe(16)
         n = c.execute('insert into orders(ts,kind,name,phone,address,items,total,token,deadline) values(?,?,?,?,?,?,?,?,?)',
